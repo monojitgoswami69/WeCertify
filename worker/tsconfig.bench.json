@@ -1,0 +1,5 @@
+{
+  "extends": "./tsconfig.json",
+  "include": ["src/**/*.ts", "scripts/bench-background-mail.ts", "scripts/bench-two-issuers.ts", "scripts/bench-worst-case.ts", "scripts/bench-10mb.ts"],
+  "exclude": ["node_modules", "dist", "src/**/*.test.ts"]
+}

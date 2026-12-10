@@ -1,0 +1,73 @@
+name: CI
+
+on:
+  push:
+    branches: [main, codex/background-mail-staging]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Check migration history and schema drift
+        run: |
+          npm run db:check
+          npm run db:generate
+          git diff --exit-code -- drizzle
+          test -z "$(git ls-files --others --exclude-standard -- drizzle)"
+
+      - name: Lint (typegen + tsc)
+        run: npm run lint
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Dependency audit (production)
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Build
+        run: npm run build
+        env:
+          # next/font fetches font files at build time.
+          NEXT_TELEMETRY_DISABLED: 1
+
+      - name: Exercise the production build with disposable Postgres and Gmail fixtures
+        run: npm run test:e2e:local
+
+  worker:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: fixture
+          POSTGRES_PASSWORD: local-worker-fixture
+          POSTGRES_DB: wecertify_worker_test
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U fixture" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            worker/package-lock.json
+      - run: npm ci
+      - run: npm --prefix worker ci
+      - run: npm --prefix worker run lint
+      - run: npm --prefix worker run build
+      - run: npm --prefix worker run test:integration
+        env:
+          WORKER_TEST_DATABASE_URL: postgresql://fixture:local-worker-fixture@127.0.0.1:5432/wecertify_worker_test?sslmode=disable
