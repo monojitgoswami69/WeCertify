@@ -1,5 +1,6 @@
 import { createWorkerDbPool } from './db.js';
 import { loadWorkerEnv } from './env.js';
+import { loadLocalWorkerEnv } from './local-env.js';
 import { createWorkerLogger } from './logger.js';
 import { processSingleQueuedBatch } from './processor.js';
 import { startMailFormatServer } from './size-server.js';
@@ -19,6 +20,7 @@ function waitPoll(ms: number, signal: AbortSignal): Promise<void> {
 }
 
 async function main() {
+  loadLocalWorkerEnv();
   const env = loadWorkerEnv();
   const logger = createWorkerLogger(env.resolvedWorkerId);
   const { pool, db } = createWorkerDbPool(env.resolvedDatabaseUrl);
