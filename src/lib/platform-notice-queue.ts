@@ -54,7 +54,6 @@ export async function enqueuePlatformNoticeOn(store: NoticeStore, to: string, su
       `INSERT INTO platform_notices (to_email, subject, body) VALUES ($1, $2, $3)`,
       [to, subject, body]
     );
-    await deliverDueNotices(store, 5);
   } catch (error) {
     console.warn(JSON.stringify({
       tag: 'platform-mail',

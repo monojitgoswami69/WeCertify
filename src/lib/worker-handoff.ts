@@ -11,7 +11,7 @@ export interface HandoffContext {
 
 function parseHandoffKey(keyHex: string | undefined): Buffer {
   if (!keyHex || !/^[0-9a-f]{64}$/i.test(keyHex)) {
-    throw new Error('WORKER_HANDOFF_KEY must be a 64-character hex string');
+    throw new Error('WECERTIFY_WORKER_API_KEY must be a 64-character hex string');
   }
   return Buffer.from(keyHex, 'hex');
 }

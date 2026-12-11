@@ -161,7 +161,7 @@ async function main() {
 
   process.env.DATABASE_URL = ownerUrl;
   process.env.ENABLE_BACKGROUND_MAIL_WORKER = 'true';
-  process.env.WORKER_HANDOFF_KEY = HANDOFF_KEY;
+  process.env.WECERTIFY_WORKER_API_KEY = HANDOFF_KEY;
   process.env.GOOGLE_CLIENT_ID = 'bench-google-client';
   process.env.GOOGLE_CLIENT_SECRET = 'bench-google-secret';
   process.env.NEXT_PUBLIC_APP_URL = 'https://wecertify.tech';
@@ -320,7 +320,7 @@ async function main() {
       WORKER_DATABASE_URL: roleUrl.href,
       GOOGLE_CLIENT_ID: 'bench-google-client',
       GOOGLE_CLIENT_SECRET: 'bench-google-secret',
-      WORKER_HANDOFF_KEY: HANDOFF_KEY,
+      WECERTIFY_WORKER_API_KEY: HANDOFF_KEY,
       WORKER_ID: `bench-issuer-${index}`,
       WORKER_SEND_CONCURRENCY: String(SLOTS),
       WORKER_LEASE_SECONDS: '120',

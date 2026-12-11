@@ -12,18 +12,18 @@ export interface MailFormatReport {
 }
 
 export function mailFormatCheckConfigured(): boolean {
-  return Boolean(env.WORKER_SIZE_URL && env.WORKER_HANDOFF_KEY);
+  return Boolean(env.WORKER_SIZE_URL && env.WECERTIFY_WORKER_API_KEY);
 }
 
 export async function requestMailFormat(eventId: string, userId: string): Promise<MailFormatReport> {
-  if (!env.WORKER_SIZE_URL || !env.WORKER_HANDOFF_KEY) {
+  if (!env.WORKER_SIZE_URL || !env.WECERTIFY_WORKER_API_KEY) {
     throw new Error('Attachment sizing is not configured.');
   }
   const response = await fetch(env.WORKER_SIZE_URL, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${env.WORKER_HANDOFF_KEY}`,
+      Authorization: `Bearer ${env.WECERTIFY_WORKER_API_KEY}`,
     },
     body: JSON.stringify({ eventId, userId }),
     signal: AbortSignal.timeout(60_000),

@@ -37,7 +37,7 @@ Keep **Heroku worker**, **Vercel**, and **Google OAuth** secrets strictly scoped
 | `WORKER_DATABASE_URL` | — | **Required** | Dedicated least-privilege `certify_worker` role (`worker/sql/create-worker-role.sql`). |
 | `JWT_SECRET` | **Required** | **Never** | Cookie session signing/verification on Vercel. |
 | `GMAIL_TOKEN_ENCRYPTION_KEY` | Optional | **Never** | Only used by the legacy browser `google_credentials` store. |
-| `WORKER_HANDOFF_KEY` | **Required** | **Required** | Shared 64-hex AES-256-GCM key binding `(handoffId, userId, batchId, kind)` on PKCE handoffs. |
+| `WECERTIFY_WORKER_API_KEY` | **Required** | **Required** | Shared 64-hex AES-256-GCM key binding `(handoffId, userId, batchId, kind)` on PKCE handoffs. |
 | `ENABLE_BACKGROUND_MAIL_WORKER` | **Required (`true`)** | — | Explicit rollout gate activating background delivery UI & `/api/mail-batches`. |
 | `NEXT_PUBLIC_GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_ID` | **Required** | **Required** | Google OAuth Web Client ID. |
 | `GOOGLE_CLIENT_SECRET` | Existing app OAuth configuration | **Required** | The worker exchanges the background OAuth code. |
@@ -45,7 +45,7 @@ Keep **Heroku worker**, **Vercel**, and **Google OAuth** secrets strictly scoped
 | `R2_PUBLIC_BASE_URL` | Required for R2 art | Required for R2 art | Exact asset origin for public template downloads. |
 | `R2_ACCOUNT_ID`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | Required for uploads | Optional | Use bucket-scoped, read-only credentials on the worker if it needs signed reads. |
 
-Generate `WORKER_HANDOFF_KEY`:
+Generate `WECERTIFY_WORKER_API_KEY`:
 ```bash
 node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 ```
@@ -86,7 +86,7 @@ heroku config:set \
   WORKER_DATABASE_URL="postgresql://certify_worker:...@ep-xxx-pooler.../neondb?sslmode=require" \
   GOOGLE_CLIENT_ID="..." \
   GOOGLE_CLIENT_SECRET="..." \
-  WORKER_HANDOFF_KEY="..." \
+  WECERTIFY_WORKER_API_KEY="..." \
   NEXT_PUBLIC_APP_URL="https://wecertify.tech" \
   R2_ACCOUNT_ID="..." R2_BUCKET="wecertify" R2_PUBLIC_BASE_URL="https://assets.wecertify.tech" \
   R2_ACCESS_KEY_ID="..." R2_SECRET_ACCESS_KEY="..."

@@ -53,7 +53,7 @@ export class MailBatchError extends Error {
 export function isBackgroundWorkerEnabled(): boolean {
   return Boolean(
     env.ENABLE_BACKGROUND_MAIL_WORKER &&
-      isValidHandoffKey(env.WORKER_HANDOFF_KEY) &&
+      isValidHandoffKey(env.WECERTIFY_WORKER_API_KEY) &&
       googleClientId() &&
       env.GOOGLE_CLIENT_SECRET &&
       env.DATABASE_URL
@@ -354,8 +354,8 @@ export async function enqueueMailBatch(params: {
 }
 
 export function signOauthBindingCookie(userId: string, batchId: string, stateHash: string): string {
-  const key = env.WORKER_HANDOFF_KEY ?? '';
-  if (!isValidHandoffKey(key)) throw new MailBatchError('WORKER_HANDOFF_KEY is not configured.', 503);
+  const key = env.WECERTIFY_WORKER_API_KEY ?? '';
+  if (!isValidHandoffKey(key)) throw new MailBatchError('WECERTIFY_WORKER_API_KEY is not configured.', 503);
   const sig = crypto
     .createHmac('sha256', Buffer.from(key, 'hex'))
     .update(`${userId}:${batchId}:${stateHash}`, 'utf8')
@@ -373,7 +373,7 @@ export function verifyOauthBindingCookie(
   if (parts.length !== 3) return null;
   const [batchId, cookieStateHash, providedSig] = parts;
   if (!isValidCertificateId(batchId) || cookieStateHash !== expectedStateHash) return null;
-  const key = env.WORKER_HANDOFF_KEY ?? '';
+  const key = env.WECERTIFY_WORKER_API_KEY ?? '';
   if (!isValidHandoffKey(key)) return null;
   const expectedSig = crypto
     .createHmac('sha256', Buffer.from(key, 'hex'))
@@ -419,7 +419,7 @@ export async function startBatchOAuthAuthorization(params: {
   const encryptedVerifier = encryptHandoffSecret(
     codeVerifier,
     { handoffId, userId: params.user.userId, batchId: batch.id, kind: 'verifier' },
-    env.WORKER_HANDOFF_KEY
+    env.WECERTIFY_WORKER_API_KEY
   );
 
   await db.insert(mailBatchOauthHandoffs).values({
@@ -484,7 +484,7 @@ export async function completeBatchOAuthCallback(params: {
   const encryptedCode = encryptHandoffSecret(
     params.code,
     { handoffId: handoff.id, userId: params.user.userId, batchId: handoff.batchId, kind: 'code' },
-    env.WORKER_HANDOFF_KEY
+    env.WECERTIFY_WORKER_API_KEY
   );
 
   const claimExpiry = new Date(Date.now() + CLAIM_CODE_TTL_MS);

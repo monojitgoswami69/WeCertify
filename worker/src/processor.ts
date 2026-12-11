@@ -74,7 +74,7 @@ export async function processSingleQueuedBatch(params: {
     db,
     workerId: env.resolvedWorkerId,
     leaseSeconds: env.WORKER_LEASE_SECONDS,
-    handoffKey: env.WORKER_HANDOFF_KEY,
+    handoffKey: env.WECERTIFY_WORKER_API_KEY,
     logger,
   });
 

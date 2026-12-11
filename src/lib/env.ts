@@ -43,9 +43,9 @@ const envSchema = z.object({
   R2_ACCESS_KEY_ID: z.string().min(1).optional(),
   R2_SECRET_ACCESS_KEY: z.string().min(1).optional(),
 
-  // Background Heroku mail worker rollout (explicit opt-in; dedicated handoff secret)
+  // Background Heroku mail worker rollout (explicit opt-in; shared worker API key)
   ENABLE_BACKGROUND_MAIL_WORKER: z.enum(['true', 'false']).default('false').transform((value) => value === 'true'),
-  WORKER_HANDOFF_KEY: z.string().optional(),
+  WECERTIFY_WORKER_API_KEY: z.string().optional(),
   // Private URL of the worker's mail-format measurement route. Unset skips the check.
   WORKER_SIZE_URL: z.string().url().optional(),
 });

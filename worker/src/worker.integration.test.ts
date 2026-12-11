@@ -33,7 +33,7 @@ if (testDatabaseUrl && testDatabaseHttpUrl) {
   }
   process.env.DATABASE_URL = testDatabaseUrl;
   process.env.ENABLE_BACKGROUND_MAIL_WORKER = 'true';
-  process.env.WORKER_HANDOFF_KEY = HANDOFF_KEY;
+  process.env.WECERTIFY_WORKER_API_KEY = HANDOFF_KEY;
   process.env.GOOGLE_CLIENT_ID = 'test-google-client-id';
   process.env.GOOGLE_CLIENT_SECRET = 'test-google-secret';
   neonConfig.fetchEndpoint = testDatabaseHttpUrl;
@@ -87,7 +87,7 @@ describe.skipIf(!hasDb)('worker end-to-end reliability, OAuth handoff, isolation
       WORKER_DATABASE_URL: testWorkerRoleUrl,
       GOOGLE_CLIENT_ID: process.env.GOOGLE_CLIENT_ID || process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID || 'test-client',
       GOOGLE_CLIENT_SECRET: process.env.GOOGLE_CLIENT_SECRET || 'test-secret',
-      WORKER_HANDOFF_KEY: HANDOFF_KEY,
+      WECERTIFY_WORKER_API_KEY: HANDOFF_KEY,
       WORKER_ID: workerId,
       WORKER_SEND_CONCURRENCY: '2',
       WORKER_LEASE_SECONDS: '45',

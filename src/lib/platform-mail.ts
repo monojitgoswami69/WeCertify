@@ -1,6 +1,6 @@
 /**
  * Platform notices to issuers. Certificate delivery stays on Gmail.
- * Notices are stored first and retried until Mailtrap accepts them.
+ * The app only inserts a durable queue row. The worker sends it through Mailtrap.
  */
 import { formatWhen, type BatchSchedule } from './batch-schedule';
 import type { NoticeStore } from './platform-notice-queue';
@@ -80,12 +80,12 @@ export async function sendPlatformMail(to: string, subject: string, text: string
 }
 
 export async function sendAccountNotice(to: string, kind: AccountNotice): Promise<void> {
-  const { enqueuePlatformNotice } = await import('./platform-notice-queue');
+  const { enqueuePlatformNotice } = await import('./platform-notice-queue.js');
   await enqueuePlatformNotice(to, SUBJECTS[kind], accountBody(kind));
 }
 
 export async function sendBatchQueuedNotice(to: string, schedule: BatchSchedule, certificates: number): Promise<void> {
-  const { enqueuePlatformNotice } = await import('./platform-notice-queue');
+  const { enqueuePlatformNotice } = await import('./platform-notice-queue.js');
   const place = schedule.startingNow
     ? 'Your batch is first in line and will start as soon as the worker picks it up.'
     : `Your batch is number ${schedule.position} in line. A batch already ahead of yours is using the worker, so this one waits.`;
@@ -103,7 +103,7 @@ export async function sendBatchQueuedNotice(to: string, schedule: BatchSchedule,
 }
 
 export async function sendBatchStartedNotice(to: string, finishesAt: Date, certificates: number, store?: NoticeStore): Promise<void> {
-  const { enqueuePlatformNotice, enqueuePlatformNoticeOn } = await import('./platform-notice-queue');
+  const { enqueuePlatformNotice, enqueuePlatformNoticeOn } = await import('./platform-notice-queue.js');
   const subject = 'Your WeCertify batch has started';
   const text = [
     'The worker is sending your certificates now.',

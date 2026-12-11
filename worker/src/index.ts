@@ -46,7 +46,7 @@ async function main() {
   const sizeServer = env.WORKER_SIZE_PORT > 0
     ? startMailFormatServer({
         port: env.WORKER_SIZE_PORT,
-        handoffKey: env.WORKER_HANDOFF_KEY,
+        handoffKey: env.WECERTIFY_WORKER_API_KEY,
         pool,
         logger,
       })

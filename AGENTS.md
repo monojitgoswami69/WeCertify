@@ -8,22 +8,175 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 <!-- END:nextjs-agent-rules -->
 
-# Git & Deployment Workflow (Strict Rule)
+# AGENTS.md
 
-## 1. Pushes Require Explicit Approval
-- **NEVER run `git push` without the user's explicit approval in the current conversation.** `main` is the release branch — a push can reach production, and new feature work may break it.
-- Local commits are allowed (and encouraged) with clear conventional messages (`fix:`, `feat(scope):`, `refactor:`) so the tree stays reviewable; the **push** is the gated action.
-- The push remote is `personal` (there is no `origin`): `git push personal main`.
-- Before proposing a push, run the verification gauntlet and report results: `npm run lint`, `npm test`, `npm run build`, and `node scripts/e2e-smoke.mjs <port>` against a locally booted production server when the change touches APIs or the database.
-- If the user asks to "commit and push" explicitly, that counts as approval for that change only — it does not carry over to future work.
+This is the only agent brief for WeCertify. Read it before changing the app, the worker, the schema, or the docs. `README.md` is the short human introduction. `worker/README.md` is the worker runbook. Do not recreate retired briefs (`HANDOFF.md`, `HANDOVER.md`, `PRELAUNCH_AUDIT.md`, `CLAUDE.md`, `worker/ADR.md`, `.agents/rules/ui-rules.md`).
 
-# UI Design & Layout Rules
+After every change that alters behavior, architecture, environment, data, or these instructions, update this file in the same commit. A future agent should understand the project from this document alone.
 
-## 1. Avoid Carded Container Mess & Redundant Pills (Strict Rule)
-- **NEVER use cards, boxes, bordered container rectangles, or pill badges unless strictly mandatory** (e.g. an actual modal dialog or a data table).
-- Do NOT wrap page content inside artificial floating cards or boxes on top of a gray background (avoid the "card on canvas" and "box inside a card inside a box" anti-pattern).
-- **NEVER add redundant pill badges or chips** (e.g. rounded-full status pills above headlines that restate what the headline and visual indicators already communicate).
-- Design with **open, breathable, modern editorial layouts**:
-  - Use modern typography, generous whitespace, and strong hierarchy.
-  - Structure information using subtle hairline rules (`border-b border-stone-200/60`, `divide-y`) or clean column/grid alignments rather than enclosing content in rounded rectangles, gray boxes, or badge pills.
-  - Avoid nested pills, gray inset background rectangles, and unnecessary borders.
+## How to work
+
+- Never `git push` without an explicit yes in the current conversation. `main` is the release branch. Approval to push one change does not carry forward.
+- The remote is `origin`: `git@github.com:monojitgoswami69/WeCertify.git`. Push with `git push origin main`.
+- Local commits are fine. Use conventional messages (`fix:`, `feat(scope):`, `refactor:`).
+- Never add `Co-authored-by: Cursor` or any Cursor co-author trailer to a commit. If a tool inserts one, remove it before pushing.
+- Before a push, run `npm run lint`, `npm test`, `npm run build`, and `npm --prefix worker run lint`. When the change touches APIs or the database, also run `node scripts/e2e-smoke.mjs <port>` against a locally booted production server (`PORT=3005 npm run start`). For worker queue behavior, run `npm --prefix worker run test:integration` with the disposable database in `worker/README.md`.
+- Do not print or commit secrets. `.env`, `worker/.env`, and `certificate-templates/test-recipients.csv` are local only. `test-recipients.csv` contains real email addresses.
+- Server env for the app is validated in `src/lib/env.ts`. Do not read `process.env` ad hoc in app server code. The worker validates its own env in `worker/src/env.ts`.
+- This repo began as one snapshot of the background-mail line. Older production history lives in `certify-v2`, not here. Do not treat that history as this git log.
+
+## Dependencies and code health
+
+- Prefer the latest release of a dependency, but only after it has been published for at least 4 days. Skip a version younger than that. Do not stay on an older release once a qualifying latest release exists, unless that release fails the build or tests.
+- `jspdf@4.2.1` currently depends on `dompurify@3.4.17`, which fails `npm audit --omit=dev --audit-level=high`. When bumping, wait until the fixed release is at least 4 days old, then upgrade and re-run the audit.
+- Write the smallest change that solves the task. Match the surrounding style. Do not add narrating comments.
+- Delete dead code, unused exports, and files your change makes obsolete. Do not leave a second path "just in case" after the product decision has moved.
+- Do not add dependencies, abstractions, or error handling for cases the code does not have.
+
+## UI
+
+Open, editorial layouts. Typography, whitespace, and alignment carry the hierarchy.
+
+- Do not add cards, floating boxes, bordered content rectangles, gray inset panels, or pill badges unless the control is a real modal or a data table.
+- Do not restate a heading with a status chip.
+- Separate sections with hairlines (`border-b border-stone-200/60`, `divide-y`) or columns, not nested boxes.
+- The Studio sidebar already has segmented controls and form fields. Match those. Do not invent a new chrome language.
+
+## Next.js 16
+
+Read `node_modules/next/dist/docs/` before using a Next API. This tree is Next.js 16.
+
+- Middleware is `src/proxy.ts`. It attaches a per-request script nonce and `x-request-id`.
+- Pages matched by that nonce policy must render per request. Use `await connection()` from `next/server` when a matched route has no other dynamic server work. The homepage and legal pages can stay static.
+- Classic `dynamic = 'force-dynamic'` is gone.
+- `npm run lint` is `next typegen && tsc --noEmit`. It is the app typecheck, not ESLint.
+
+## Product
+
+WeCertify lets an approved organizer design a certificate, issue it to a roster, email it, and let the recipient verify it.
+
+Vercel runs the Next.js app. Neon Postgres stores accounts, events, issued certificates, and queues. Cloudflare R2 stores artwork. A private Heroku worker (`worker/`, `Procfile`) claims mail jobs, renders PNG and PDF with Skia, and sends them through the issuer's own Gmail account. Mailtrap sends only short platform notices to the issuer. Certificate files never go through Mailtrap.
+
+An issued design and its recipient fields are frozen. Later edits to a template, a font, or the issuer's profile do not rewrite an issued certificate. Regeneration uses the locked row.
+
+## Accounts and access
+
+Sign-in is Google, plus a password path only for the address in `ADMIN_EMAIL`. Sessions are an HttpOnly `certify_session` cookie. A legacy bearer token is still accepted, but an invalid bearer falls through to the cookie. Do not let a stale bearer take priority over a valid cookie. Logout bumps `users.sessions_valid_after`.
+
+Every mutating request must send `X-Certify-Request: 1`. That is the CSRF guard in `src/lib/server-auth.ts`.
+
+`platform_access` is the allowlist. Roles are `user`, `admin`, and `super_admin`. `ADMIN_EMAIL` is the super admin. Other people cannot sign in until an admin grants the address, and they cannot issue until issuance is turned on. Admin analytics are aggregates only. Do not add recipient PII to admin views.
+
+The new Neon database `wecertify` starts empty. Nobody can sign in until `ADMIN_EMAIL` is set and that account is granted.
+
+## Routes
+
+Pages: `/`, `/login`, `/editor` (Canvas Studio), `/dashboard`, `/admin`, `/verify/[id]`, `/mail-batches/callback`.
+
+Issuance writes `events`, `certificates`, and a frozen design. The public id is a UUID. Verification looks the certificate up by the SHA-256 of that id. Identity for a roster row is a fingerprint of event, email, and name. Duplicate registration uses `ON CONFLICT DO NOTHING` on `(user_id, record_fingerprint)`.
+
+Public verification must keep working for certificates that were already issued. Do not change an issued id, and do not take down an old link because new validation is stricter.
+
+## Rendering
+
+Canvas Studio, browser export, the browser mail path, the public verify preview, and the Heroku worker do not each invent a layout.
+
+- `src/lib/certificate-paint.ts` (`paintCertificate`) draws artwork, overlays, QR codes, and text in one order.
+- `src/lib/certificate-text.ts` fits text into the box and draws it. Sizes are in template pixels. The fitter binary-searches in 0.25 px steps using `measureText`.
+- `src/lib/qr-renderer.ts` builds the QR matrix with the `qrcode` package and draws it as vectors.
+- `src/lib/export-scale.ts` (`computeExportScale`) scales up only when the design has a QR, and only until the long edge reaches 2,400 px, capped at 3× and 24 megapixels. Without a QR, the file stays at the uploaded size. A noisy image scaled past 2,400 px became a 33 MB PNG. That is why the 24 MB attachment check exists.
+- The Studio canvas (`src/components/canvas/canvas-renderer.ts`) adds selection chrome and a sample QR. It is not the issued file.
+- The verify page preview caps the long edge at 1,400 px and encodes WebP. It is not the emailed file.
+
+The browser uses the host canvas. The worker uses `@napi-rs/canvas` (Skia) on Linux. They share the paint function, so coordinates, QR payload, scale, and the requested font face match. Pixels, hinting, and PDF bytes do not. There is no pixel-diff test. Do not promise a pixel-identical file across the two engines.
+
+Text boxes store optional `fontWeight` (100–900, missing means 400), `italic`, and `underline`. Missing fields keep old certificates regular, roman, and not underlined. The weight menu lists only weights in the font catalog. Italic is enabled only when that weight has an italic cut. Underline is drawn by the shared text function, so every family can use it. Both the browser and the worker must load that exact face. Do not fake bold or italic by skewing the regular face. The worker registers each face under its own family name because registering several weights under one Skia family name picked the wrong face.
+
+Google Fonts files differ by user agent. The browser asks for the specific weight and style. The worker sends `User-Agent: WeCertify-Worker/1.0` so Google returns TrueType, which Skia can register. If the saved named font cannot be loaded, refuse the render. Do not substitute another family.
+
+Browser PDF is jsPDF. The worker writes its own PDF and sets the page to template pixels × 4/3 so the page box matches Studio. The image inside is still a different encoding.
+
+Template uploads are capped at 10 MB (`MAX_TEMPLATE_BYTES`). Background rendering refuses artwork over its pixel budget. Overlays share an 8 megapixel budget.
+
+## Two ways to email a certificate
+
+Browser delivery is `POST /api/send-email-v2`. The browser renders the files and the server submits them to Gmail. Closing the tab stops the remaining queue. The issuer resumes from the issued event. Gmail acceptance and inbox delivery are different. If a response is lost after submission may have happened, the row becomes unconfirmed and is not auto-retried. The issuer checks Gmail Sent, then confirms or allows a resend. An uncertain resend keeps any earlier acceptance and does not put that recipient back on the bulk retry list.
+
+Background delivery is off until `ENABLE_BACKGROUND_MAIL_WORKER=true` and `WECERTIFY_WORKER_API_KEY` is a valid 64-hex key, with Google client credentials and `DATABASE_URL` set. The app creates `mail_batches` and `mail_batch_items`. One batch per event can be active. The worker claims the batch, renders from the locked design, and uploads through Gmail. Nodemailer only builds the MIME stream. The Gmail API sends it. The access token stays in worker memory and is never written to Postgres.
+
+The issuer's Google consent uses a short-lived PKCE handoff. The app encrypts the one-time code and the verifier with `WECERTIFY_WORKER_API_KEY` before they touch `mail_batch_oauth_handoffs`. The ciphertext is bound to that handoff, user, and batch. The worker decrypts it, exchanges the code, and clears the ciphertext. A copied row will not decrypt for someone else. The user's login cookie never reaches the worker, so that shared key is the API key between the two processes and the encryption key for the handoff. Both sides must have the same value.
+
+One batch renders at a time. A Postgres advisory lock enforces that, because two max-size templates in one 512 MB process were OOM-killed. Draws inside a batch are also serialized. `WORKER_SEND_CONCURRENCY` is how many Gmail uploads overlap. The default is 1. The schema allows 1 through 5. Four slots were the measured safe ceiling on the 512 MB dyno. The ceiling is 5 because the operator asked to run five. Do not raise it further without measuring Linux RSS on a representative template.
+
+Sustained send rate is about 55 certificates a minute. That is the app's Gmail cap (`DEFAULT_MAILS_PER_MINUTE`). A short batch can look faster because it never fills the minute. Per-account limits live on `platform_access` and are enforced in Postgres. Gmail quota pauses the batch. The issuer reauthorizes to resume. Unconfirmed sends stay out of automatic retry.
+
+`POST /api/events/{id}/mail-format` asks the worker which of `both`, `either`, `pdf-only`, `png-only`, or `none` fits in 24 MB. The background panel uses that result. The email sidebar's PDF and PNG switches do not. Without `WORKER_SIZE_URL` on the app and `WORKER_SIZE_PORT` on the worker, the route returns 503 and enqueue skips the check. If the URL is set and the worker is down, enqueue fails the measurement instead of skipping it. Do not set `WORKER_SIZE_URL` until the worker is actually listening.
+
+Worker tuning, with code defaults:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `WORKER_POLL_INTERVAL_MS` | 2500 | Sleep between polls when the queue is empty. A batch that just finished is followed immediately by another poll. |
+| `WORKER_LEASE_SECONDS` | 90 | How long a claimed batch stays locked. After this, a dead worker's batch can be recovered. Allowed 30–600. |
+| `WORKER_HEARTBEAT_SECONDS` | 20 | How often a live worker renews the lease. Must be shorter than the lease. |
+| `WORKER_SEND_CONCURRENCY` | 1 | Overlapping Gmail uploads inside one batch. Allowed 1–5. |
+| `WORKER_MEMORY_SOFT_LIMIT_MB` | 420 | Log a warning when process RSS reaches this. It does not stop the batch. Allowed 128–490, under a 512 MB dyno. |
+
+If the worker restarts or the Gmail token expires with mail still queued, the batch becomes `paused_auth`. Completed recipients are not sent again. The issuer reauthorizes from the event.
+
+## Platform notices
+
+Access granted, issuance on or off, access removed, batch queued, and batch started are rows in `platform_notices`.
+
+The app is only the producer. `enqueuePlatformNotice` inserts the row and returns. It does not call Mailtrap. The worker is the only consumer. Every 5 seconds `deliverPoolNotices` claims due rows with `FOR UPDATE SKIP LOCKED` and sends them. Failures retry at 15s, 1m, 5m, 15m, 1h, then every 6h, with jitter.
+
+This is a Postgres queue, not a separate broker. The same database already holds the certificate and the batch, and a broker would be another secret and another outbox. Polling every few seconds is enough for these emails.
+
+Mailtrap settings belong on the worker only: `MAILTRAP_API_TOKEN`, `MAILTRAP_FROM_EMAIL` (`noreply@wecertify.tech`), `MAILTRAP_FROM_NAME`. Add `MAILTRAP_SANDBOX=true` and `MAILTRAP_INBOX_ID` only for the sandbox API. Sandbox does not deliver to real inboxes. A verified `wecertify.tech` domain uses `https://send.api.mailtrap.io/api/send` with sandbox left unset. Do not put Mailtrap variables on the Next.js app.
+
+## Data
+
+Schema changes go through Drizzle. Edit `src/db/schema.ts`, run `npm run db:generate -- --name=<change>`, review the SQL, and commit the migration with its snapshot. Apply with `npm run db:migrate` against the intended database. The journal in `drizzle/meta/_journal.json` is the order. Do not hand-edit applied history.
+
+Important tables: `users`, `platform_access`, `certificates`, `events` (frozen `issued_design`), `registration_batches`, `templates`, `template_versions`, `workspace_drafts`, `google_credentials` (legacy browser Gmail tokens), `mail_batches`, `mail_batch_items`, `mail_batch_oauth_handoffs`, `platform_notices`.
+
+The app connects as the database owner through the pooled `DATABASE_URL`. The worker is meant to use `WORKER_DATABASE_URL` for a `certify_worker` role on that same database, created from `worker/sql/create-worker-role.sql`. That role can read locked designs and update delivery state. It cannot read `google_credentials` or account secrets. Until that role exists, a local worker may use the same pooled URL. Do not invent a second database.
+
+`google_credentials` is the legacy browser-send token store. It needs `GMAIL_TOKEN_ENCRYPTION_KEY` (64 hex). Background mail does not use that table.
+
+## Artwork
+
+R2 keys on the app exist to upload. The worker does not upload.
+
+Issued artwork is either inline or an `https` URL. The worker fetches a URL only when it is exactly `R2_PUBLIC_BASE_URL`, uses `https`, has no user, password, query, or hash, and the path matches `designs/<id>/<hash>.png|jpg|webp`. That check is there so a tampered design cannot make the worker request some other host. `R2_PUBLIC_BASE_URL` is required for the check. The access key and secret are required only when the object is private: the worker then signs a GET. If `designs/` is public, omit the keys from `worker/.env` and the worker fetches the stored URL.
+
+CORS on the bucket must allow the app origins to send `Content-Type` and `If-None-Match`. Template objects are create-only. Keep `designs/`. Expire abandoned `mail-staging/v2/` objects.
+
+## Environment
+
+App (`.env`, Vercel): Google client id and secret, `JWT_SECRET` (at least 32 characters in production), `ADMIN_EMAIL`, optional `AUTH_PASSWORD`, pooled `DATABASE_URL`, `NEXT_PUBLIC_APP_URL`, R2, `WECERTIFY_WORKER_API_KEY` when background mail or the size check is on, `ENABLE_BACKGROUND_MAIL_WORKER`, `WORKER_SIZE_URL`, optional `GMAIL_TOKEN_ENCRYPTION_KEY`. `AUTH_USERNAME` is unused. Do not add it back.
+
+Worker (`worker/.env`, Heroku config): `WORKER_DATABASE_URL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `WECERTIFY_WORKER_API_KEY`, Mailtrap, `NEXT_PUBLIC_APP_URL`, `R2_PUBLIC_BASE_URL`, optional R2 read keys, `WORKER_SIZE_PORT`, and the tuning variables above. `npm run dev` and `npm start` in `worker/` load `worker/.env`. Heroku uses config vars. The Procfile does not read the file.
+
+`worker/src/local-env.ts` fills only keys that are not already set, and it prefers `worker/.env` when the process is started from the repo root.
+
+## Worker recovery
+
+- `paused_auth`: the Gmail token expired, the dyno restarted, the handoff expired, or the issuer picked the wrong Google account. Reauthorize from the event. Do not resend accepted recipients.
+- `unknown` on an item: the worker lost the Gmail response or crashed after submission started. Do not auto-retry. The issuer checks Gmail Sent, then marks it found or allows one send.
+- Lease expiry (`WORKER_LEASE_SECONDS`, default 90) returns an interrupted render to the queue and leaves an interrupted Gmail attempt unconfirmed.
+- Memory warnings at `WORKER_MEMORY_SOFT_LIMIT_MB` are a signal to lower concurrency or send PDF only. They are not an automatic stop.
+
+## Verification commands
+
+```bash
+npm run lint
+npm test
+npm run build
+npm --prefix worker run lint
+npm --prefix worker test
+```
+
+`npm run db:check` and `npm run db:generate` must leave `drizzle/` clean. CI runs that diff.
+
+Do not claim a UI change is done without exercising it. Sign-in is required for Studio. If you cannot sign in, say what you could not click.

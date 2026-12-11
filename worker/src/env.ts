@@ -9,7 +9,7 @@ const workerEnvSchema = z.object({
   GOOGLE_CLIENT_ID: z.string().min(1).optional(),
   NEXT_PUBLIC_GOOGLE_CLIENT_ID: z.string().min(1).optional(),
   GOOGLE_CLIENT_SECRET: z.string().min(1),
-  WORKER_HANDOFF_KEY: z.string().regex(/^[0-9a-f]{64}$/i, 'Must be 64 hex chars'),
+  WECERTIFY_WORKER_API_KEY: z.string().regex(/^[0-9a-f]{64}$/i, 'Must be 64 hex chars'),
   NEXT_PUBLIC_APP_URL: z.string().url().default('https://wecertify.tech'),
 
   // Optional direct R2 read credentials (if buckets require authenticated S3 GET fallback)
@@ -25,7 +25,7 @@ const workerEnvSchema = z.object({
   WORKER_POLL_INTERVAL_MS: z.coerce.number().int().min(200).max(60_000).default(2500),
   WORKER_LEASE_SECONDS: z.coerce.number().int().min(30).max(600).default(90),
   WORKER_HEARTBEAT_SECONDS: z.coerce.number().int().min(5).max(120).default(20),
-  WORKER_SEND_CONCURRENCY: z.coerce.number().int().min(1).max(4).default(1),
+  WORKER_SEND_CONCURRENCY: z.coerce.number().int().min(1).max(5).default(1),
   WORKER_MEMORY_SOFT_LIMIT_MB: z.coerce.number().int().min(128).max(490).default(420),
   WORKER_SHUTDOWN_GRACE_MS: z.coerce.number().int().min(1000).max(25_000).default(20_000),
   WORKER_SIZE_PORT: z.coerce.number().int().min(0).max(65535).default(0),
