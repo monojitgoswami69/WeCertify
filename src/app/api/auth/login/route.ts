@@ -8,7 +8,8 @@ import {
   appendSessionCookie,
 } from '../../../../lib/server-auth';
 import { ensureAdminUser, toPublicUser } from '../../../../lib/accounts';
-import { checkRateLimit, getClientIp } from '../../../../lib/rate-limit';
+import { readObjectBody } from '../../../../lib/request-body';
+import { checkFleetRateLimit, getClientIp } from '../../../../lib/rate-limit';
 import { env } from '../../../../lib/env';
 import { ensureSuperAdminRow, getPlatformPermissions } from '../../../../lib/platform-access';
 
@@ -27,17 +28,13 @@ function tooManyAttempts(retryAfterSec: number) {
 
 export async function POST(request: Request) {
   if (!mutationAllowed(request)) return forbiddenCsrfResponse();
-  const ipRate = checkRateLimit(`login:${getClientIp(request)}`, 10, 60_000);
+  const ipRate = await checkFleetRateLimit(`login:${getClientIp(request)}`, 10, 60_000);
+  if (ipRate.unavailable) return NextResponse.json({detail:'Sign-in is temporarily unavailable.'},{status:503});
   if (!ipRate.allowed) return tooManyAttempts(ipRate.retryAfterSec);
 
-  let body: { email?: unknown; username?: unknown; password?: unknown; rememberMe?: unknown };
-  try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json({ detail: 'Invalid request body' }, { status: 400 });
-  }
-
-  if (!body || typeof body !== 'object') {
+  const { body, denial } = await readObjectBody(request, 16_384);
+  if (denial) return denial;
+  if (body.rememberMe !== undefined && typeof body.rememberMe !== 'boolean') {
     return NextResponse.json({ detail: 'Invalid request body' }, { status: 400 });
   }
   const creds = getPasswordCredentials();
@@ -54,10 +51,6 @@ export async function POST(request: Request) {
   const passMatch = safeCompare(password, creds.password);
 
   if (!emailMatch || !passMatch) {
-    // Only failures consume the shared global budget, so an attacker hammering
-    // garbage credentials can never lock the real admin out of sign-in.
-    const globalFailRate = checkRateLimit('login:global-fail', 30, 60_000);
-    if (!globalFailRate.allowed) return tooManyAttempts(globalFailRate.retryAfterSec);
     return NextResponse.json({ detail: 'Invalid email or password' }, { status: 401 });
   }
 
@@ -72,7 +65,7 @@ export async function POST(request: Request) {
       { userId: user.userId, email: user.email, role: user.role, name: user.name },
       rememberMe
     );
-    const response = NextResponse.json({ token, user, message: 'Login successful' });
+    const response = NextResponse.json({ user, message: 'Login successful' });
     appendSessionCookie(response, token, rememberMe);
     return response;
   } catch (error) {

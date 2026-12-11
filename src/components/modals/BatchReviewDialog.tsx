@@ -108,6 +108,8 @@ export function BatchReviewDialog({ title, records, cleaning, template, layout, 
         <div className="overflow-y-auto px-5 py-4">
           {!scan && !error && <p role="status" className="mb-3 text-sm text-stone-600">Checking printed fields and text fit…</p>}
           {scan?.fallbackFonts.length ? <p className="mb-3 text-sm text-amber-800">Could not load {scan.fallbackFonts.join(', ')}. The preview and fit check use available fonts.</p> : null}
+          {layout.qrZones?.some(q => q.style?.backgroundColor === 'transparent' || layout.boxes.some(b => b.x < q.x+q.size && b.y < q.y+q.size && b.x+b.w > q.x && b.y+b.h > q.y)) &&
+            <p className="mb-3 text-sm text-amber-800">A QR has a transparent background or overlaps text. Check its contrast and clear space before issuing.</p>}
           {cleaning.renamedHeaders?.length ? <p className="mb-3 text-sm text-amber-800">Review renamed CSV headers. {cleaning.renamedHeaders.map(({ column, header, name }) =>
             `Column ${column} (${name || 'blank'}) is mapped as “${header}”.`).join(' ')}</p> : null}
           {error && <p role="alert" className="mb-3 text-sm text-red-700">{error}</p>}

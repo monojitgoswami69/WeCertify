@@ -16,8 +16,6 @@ import type { IssuedEventDesign } from '../../src/lib/event-design.js';
 import { claimMail, finishMail } from '../../src/lib/mail-delivery.js';
 import { reserveMailSlot } from '../../src/lib/mail-quota.js';
 import { decryptHandoffSecret } from '../../src/lib/worker-handoff.js';
-import { sendBatchCompletedNotice, sendQueuedGrantExpiredNotice, type NoticeStore } from '../../src/lib/platform-notice-queue.js';
-import { noticeStoreFromPool } from './notice-store.js';
 import type { WorkerDb } from './db.js';
 import type { WorkerLogger } from './logger.js';
 
@@ -27,6 +25,8 @@ export interface ClaimedBatchJob {
   design: IssuedEventDesign;
   oauth: {
     refreshToken: string;
+    handoffId: string;
+    expiresAt: Date;
   };
 }
 
@@ -50,13 +50,6 @@ export async function recoverAbandonedWork(
   pool: pg.Pool,
   logger: WorkerLogger
 ): Promise<number> {
-  // Keep handoff cleanup outside recovery's batch-first lock order.
-  await pool.query(`
-    UPDATE mail_batch_oauth_handoffs
-    SET encrypted_code = NULL, encrypted_verifier = NULL, encrypted_refresh_token = NULL
-    WHERE expires_at < now()
-      AND (encrypted_code IS NOT NULL OR encrypted_verifier IS NOT NULL OR encrypted_refresh_token IS NOT NULL)
-  `);
   const client = await pool.connect();
   let recoveredCount = 0;
   try {
@@ -181,6 +174,7 @@ export async function claimNextQueuedBatch(params: {
   workerId: string;
   leaseSeconds: number;
   handoffKey: string;
+  previousKey?: string;
   logger: WorkerLogger;
 }): Promise<ClaimedBatchJob | null> {
   const { pool, db, workerId, leaseSeconds, handoffKey, logger } = params;
@@ -191,6 +185,7 @@ export async function claimNextQueuedBatch(params: {
   let handoffRow: {
     id: string;
     encrypted_refresh_token: string | null;
+    expires_at: Date;
   } | null = null;
 
   try {
@@ -198,7 +193,7 @@ export async function claimNextQueuedBatch(params: {
     await client.query(`SELECT pg_advisory_xact_lock(872341001)`);
     const busy = await client.query(`
       SELECT 1 FROM mail_batches
-      WHERE status = 'running' AND lease_expires_at > now()
+      WHERE status IN ('running','cancelling') AND lease_expires_at > now()
       LIMIT 1
     `);
     if ((busy.rowCount ?? 0) > 0) {
@@ -212,7 +207,7 @@ export async function claimNextQueuedBatch(params: {
       WHERE status = 'queued'
         AND next_attempt_at <= now()
         AND (lease_expires_at IS NULL OR lease_expires_at < now())
-      ORDER BY created_at ASC
+       ORDER BY created_at, id
       FOR UPDATE SKIP LOCKED
       LIMIT 1
     `);
@@ -225,13 +220,25 @@ export async function claimNextQueuedBatch(params: {
     const batchId = candidate.rows[0].id;
     claimedBatchId = batchId;
 
+    const finished = await client.query(`UPDATE mail_batches SET status='completed', completed_at=now(),
+      status_reason='No deliveries remain.', updated_at=now() WHERE id=$1 AND NOT EXISTS (
+        SELECT FROM mail_batch_items WHERE batch_id=$1 AND status IN ('queued','rendering','sending')
+      ) RETURNING id`, [batchId]);
+    if (finished.rowCount) {
+      await client.query('COMMIT');
+      return null;
+    }
+
     const handoffRes = await client.query<{
       id: string;
       encrypted_refresh_token: string | null;
+      expires_at: Date;
     }>(`
-      SELECT id, encrypted_refresh_token
+      SELECT id, encrypted_refresh_token, expires_at
       FROM mail_batch_oauth_handoffs
       WHERE batch_id = $1
+        AND id = coalesce((SELECT authorization_id FROM mail_batches WHERE id=$1),id)
+        AND claimed_at IS NULL
         AND callback_received_at IS NOT NULL
         AND expires_at > now()
         AND encrypted_refresh_token IS NOT NULL
@@ -241,10 +248,6 @@ export async function claimNextQueuedBatch(params: {
     `, [batchId]);
 
     if (handoffRes.rows.length === 0) {
-      const sender = await client.query<{ sender_email: string }>(
-        `SELECT sender_email FROM mail_batches WHERE id = $1`,
-        [batchId]
-      );
       await client.query(`
         UPDATE mail_batches
         SET status = 'paused_auth',
@@ -257,10 +260,6 @@ export async function claimNextQueuedBatch(params: {
       `, [batchId]);
       await client.query('COMMIT');
       logger.warn('Queued batch missing usable OAuth handoff; paused for re-auth', { batchId });
-      const email = sender.rows[0]?.sender_email;
-      if (email) {
-        await sendQueuedGrantExpiredNotice(email, batchId, noticeStoreFromPool(pool), process.env.NEXT_PUBLIC_APP_URL).catch(() => {});
-      }
       return null;
     }
 
@@ -273,7 +272,6 @@ export async function claimNextQueuedBatch(params: {
           lease_token = $3,
           lease_expires_at = now() + ($4::int * interval '1 second'),
           attempt_count = attempt_count + 1,
-          started_at = COALESCE(started_at, now()),
           status_reason = 'Claimed by worker; verifying Gmail authorization.',
           updated_at = now()
       WHERE id = $1
@@ -299,7 +297,7 @@ export async function claimNextQueuedBatch(params: {
     refreshToken = decryptHandoffSecret(
       handoffRow.encrypted_refresh_token,
       { handoffId: handoffRow.id, userId: claimedBatch.userId, batchId: claimedBatch.id, kind: 'refresh' },
-      handoffKey
+      handoffKey, params.previousKey
     );
   } catch {
     await finalizeBatchOutcome(db, claimedBatch.id, leaseToken, { pauseReason: 'Could not decrypt the Gmail refresh grant. Re-authorize to resume.' });
@@ -321,7 +319,7 @@ export async function claimNextQueuedBatch(params: {
     batch: claimedBatch,
     leaseToken,
     design: event.issuedDesign,
-    oauth: { refreshToken },
+    oauth: { refreshToken, handoffId: handoffRow.id, expiresAt: handoffRow.expires_at },
   };
 }
 
@@ -329,19 +327,28 @@ export async function recordBatchAuthorized(
   db: WorkerDb,
   batchId: string,
   leaseToken: string,
-  authExpiresAt: Date
+  authExpiresAt: Date,
+  rotation?: { id: string; ciphertext: string }
 ): Promise<boolean> {
-  const [updated] = await db
+  return db.transaction(async tx => {
+  const [updated] = await tx
     .update(mailBatches)
     .set({
       authExpiresAt,
+      startedAt: sql`coalesce(${mailBatches.startedAt},now())`,
       statusReason: 'Sending certificates in background…',
       updatedAt: new Date(),
     })
     .where(and(eq(mailBatches.id, batchId), eq(mailBatches.leaseToken, leaseToken),
       eq(mailBatches.status, 'running'), sql`${mailBatches.leaseExpiresAt} > now()`))
     .returning({ id: mailBatches.id });
+  if (updated && rotation) {
+    const [saved] = await tx.update(mailBatchOauthHandoffs).set({ encryptedRefreshToken: rotation.ciphertext })
+      .where(and(eq(mailBatchOauthHandoffs.id, rotation.id), eq(mailBatchOauthHandoffs.batchId, batchId), sql`${mailBatchOauthHandoffs.expiresAt} > now()`)).returning({ id: mailBatchOauthHandoffs.id });
+    if (!saved) throw new Error('The stored Gmail grant expired.');
+  }
   return Boolean(updated);
+  });
 }
 
 export async function renewBatchLease(
@@ -635,6 +642,7 @@ export async function finishWorkerCertSend(
 }
 
 type BatchStopOptions = {
+  retryAt?: Date;
   pauseReason?: string;
   rateLimitPause?: { reason: string; retryAt: Date | null };
   failureReason?: string;
@@ -645,21 +653,8 @@ export async function finalizeBatchOutcome(
   db: WorkerDb,
   batchId: string,
   leaseToken: string,
-  options: BatchStopOptions = {},
-  store?: NoticeStore
+  options: BatchStopOptions = {}
 ): Promise<void> {
-  const finished = { clearRefresh: false };
-  const completed: {
-    value: {
-      to: string;
-      statusReason: string;
-      accepted: number;
-      failed: number;
-      unknown: number;
-      skipped: number;
-      lines: string[];
-    } | null;
-  } = { value: null };
   await db.transaction(async (tx) => {
     const [batch] = await tx.select({ status: mailBatches.status }).from(mailBatches)
       .where(and(eq(mailBatches.id, batchId), eq(mailBatches.leaseToken, leaseToken),
@@ -677,9 +672,9 @@ export async function finalizeBatchOutcome(
     const cancelled = batch.status === 'cancelling';
     const outstanding = (summary.get('queued') ?? 0) + (summary.get('rendering') ?? 0);
     const status = cancelled ? 'cancelled' : options.failureReason ? 'failed'
-      : outstanding && options.rateLimitPause ? 'paused_rate_limit'
+      : outstanding && options.retryAt ? 'queued' : outstanding && options.rateLimitPause ? 'paused_rate_limit'
         : outstanding ? 'paused_auth' : 'completed';
-    const paused = status === 'paused_auth' || status === 'paused_rate_limit';
+    const paused = status === 'paused_auth' || status === 'paused_rate_limit' || status === 'queued';
     if (outstanding) {
       const itemStatus = paused ? 'queued' : status === 'cancelled' ? 'cancelled' : 'failed';
       await tx.update(mailBatchItems).set({
@@ -700,7 +695,7 @@ export async function finalizeBatchOutcome(
     const failed = summary.get('failed') ?? 0;
     const unknown = summary.get('unknown') ?? 0;
     const skipped = summary.get('skipped') ?? 0;
-    const statusReason = status === 'paused_auth'
+    const statusReason = status === 'queued' ? 'Waiting to retry delivery.' : status === 'paused_auth'
       ? options.pauseReason ?? 'Pending deliveries remain. Re-authorize Gmail sending to resume.'
       : status === 'paused_rate_limit' ? options.rateLimitPause?.reason
       : status === 'failed' ? options.failureReason
@@ -712,7 +707,7 @@ export async function finalizeBatchOutcome(
       leaseToken: null,
       leaseExpiresAt: null,
       authExpiresAt: null,
-      nextAttemptAt: status === 'paused_rate_limit' && options.rateLimitPause?.retryAt
+      nextAttemptAt: status === 'queued' && options.retryAt ? options.retryAt : status === 'paused_rate_limit' && options.rateLimitPause?.retryAt
         ? options.rateLimitPause.retryAt : sql`now()`,
       ...(options.peakMemoryMb ? {
         peakMemoryMb: sql`greatest(coalesce(${mailBatches.peakMemoryMb}, 0), ${options.peakMemoryMb})`,
@@ -722,54 +717,7 @@ export async function finalizeBatchOutcome(
       updatedAt: sql`now()`,
     }).where(eq(mailBatches.id, batchId));
 
-    if (status === 'completed' || status === 'failed' || status === 'cancelled') finished.clearRefresh = true;
-    if (status === 'completed' && statusReason) {
-      const [meta] = await tx.select({ senderEmail: mailBatches.senderEmail }).from(mailBatches).where(eq(mailBatches.id, batchId));
-      const items = await tx.select({
-        name: certificates.recipientName,
-        email: certificates.recipientEmail,
-        status: mailBatchItems.status,
-        detail: mailBatchItems.errorDetail,
-      }).from(mailBatchItems)
-        .innerJoin(certificates, eq(certificates.id, mailBatchItems.certificateId))
-        .where(eq(mailBatchItems.batchId, batchId));
-      if (meta?.senderEmail) {
-        completed.value = {
-          to: meta.senderEmail,
-          statusReason,
-          accepted,
-          failed,
-          unknown,
-          skipped,
-          lines: [
-            `Batch ${batchId}`,
-            statusReason,
-            '',
-            ...items.map((item) => `${item.name ?? ''} <${item.email ?? ''}> ${item.status}${item.detail ? ` — ${item.detail}` : ''}`),
-          ],
-        };
-      }
-    }
   });
-  if (finished.clearRefresh) {
-    await db.update(mailBatchOauthHandoffs).set({
-      encryptedRefreshToken: null,
-      encryptedCode: null,
-      encryptedVerifier: null,
-    }).where(eq(mailBatchOauthHandoffs.batchId, batchId));
-  }
-  if (completed.value) {
-    await sendBatchCompletedNotice({
-      to: completed.value.to,
-      batchId,
-      accepted: completed.value.accepted,
-      failed: completed.value.failed,
-      unknown: completed.value.unknown,
-      skipped: completed.value.skipped,
-      statusReason: completed.value.statusReason,
-      lines: completed.value.lines,
-    }, store).catch(() => {});
-  }
 }
 
 export async function earliestQueuedRetryDelayMs(db: WorkerDb, batchId: string): Promise<number | null> {

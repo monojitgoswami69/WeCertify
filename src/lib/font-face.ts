@@ -1,9 +1,46 @@
-import type { Font } from '../types';
+import type { Font, TextBox } from '../types';
+import type { IssuedEventDesign } from './event-design';
+import { boundedBody } from './bounded-body';
 
 export interface RequestedFontFace {
   family: string;
   weight: number;
   italic: boolean;
+  asset?: TextBox['fontAsset'];
+}
+
+export function fontRenderFamily(box: Pick<TextBox, 'fontFamily' | 'fontAsset'>) {
+  return box.fontAsset ? `WeCertify-${box.fontAsset.sha256}` : box.fontFamily;
+}
+
+export function issuedLayout(design: IssuedEventDesign) {
+  const layout = design.layoutConfig;
+  return { ...layout, boxes: layout.boxes.map((stored, index) => {
+    const box = { ...stored, id: stored.id ?? `box-${index}`, field: stored.field ?? '',
+      fontFamily: stored.fontFamily || layout.defaultFont || 'sans-serif', fontSize: stored.fontSize ?? layout.defaultFontSize ?? 28,
+      fontColor: stored.fontColor ?? layout.defaultFontColor ?? '#000000' };
+    const face = storedFontFace(box);
+    const asset = design.fontAssets?.[faceLabel({ family: box.fontFamily, ...face })];
+    return asset ? { ...box, fontAsset: asset } : box;
+  }) };
+}
+
+export async function fontFile(url: string, fetchImpl: typeof fetch = fetch): Promise<ArrayBuffer> {
+  if (!/^https:\/\/fonts\.gstatic\.com\/s\/[\w./%-]+$/.test(url)) throw new Error('Unrecognized certificate font resource.');
+  const response = await fetchImpl(url, { redirect: 'error', signal: AbortSignal.timeout(10000) });
+  if (!response.ok) throw new Error('Certificate font download failed.');
+  return boundedBody(response, 12 * 1024 * 1024).arrayBuffer();
+}
+
+export async function fontDigest(bytes: ArrayBuffer) {
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2,'0')).join('');
+}
+
+export async function readPinnedFont(asset: NonNullable<TextBox['fontAsset']>, fetchImpl: typeof fetch = fetch) {
+  const bytes = await fontFile(asset.url, fetchImpl);
+  if (await fontDigest(bytes) !== asset.sha256) throw new Error('The saved font file changed.');
+  return bytes;
 }
 
 const GENERIC_FAMILIES = new Set([
@@ -114,20 +151,20 @@ export function normalizeFontRequests(fonts: Iterable<string | RequestedFontFace
     const key = `${family.toLowerCase()}\0${face.weight}\0${face.italic ? 1 : 0}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    faces.push({ family, weight: face.weight, italic: face.italic });
+    faces.push({ family, weight: face.weight, italic: face.italic, ...(typeof item !== 'string' && item.asset ? { asset: item.asset } : {}) });
   }
   return faces;
 }
 
 export function collectFontFaces(
-  boxes: Iterable<{ fontFamily?: string; fontWeight?: number; italic?: boolean }>,
+  boxes: Iterable<{ fontFamily?: string; fontWeight?: number; italic?: boolean; fontAsset?: TextBox['fontAsset'] }>,
   extraFamilies: Iterable<string> = [],
 ): RequestedFontFace[] {
   const fromBoxes: RequestedFontFace[] = [];
   for (const box of boxes) {
     if (!box.fontFamily) continue;
     const face = storedFontFace(box);
-    fromBoxes.push({ family: box.fontFamily, weight: face.weight, italic: face.italic });
+    fromBoxes.push({ family: box.fontFamily, weight: face.weight, italic: face.italic, asset: box.fontAsset });
   }
   const faces = normalizeFontRequests(fromBoxes);
   for (const family of extraFamilies) {
@@ -159,6 +196,7 @@ export interface StylesheetFontFace {
   italic: boolean;
   url: string;
   latin: boolean;
+  unicodeRange?: string;
 }
 
 function weightRange(raw: string): { min: number; max: number } | null {
@@ -188,6 +226,7 @@ export function fontFacesFromStylesheet(css: string): StylesheetFontFace[] {
       italic: style === 'italic' || style === 'oblique',
       url,
       latin: block.includes('U+0000-00FF') || !block.includes('unicode-range'),
+      unicodeRange: block.match(/unicode-range:\s*([^;]+)/i)?.[1]?.trim(),
     });
   }
   return faces;
@@ -198,6 +237,6 @@ export function pickStylesheetFace(
   weight: number,
   italic: boolean,
 ): StylesheetFontFace | undefined {
-  const pool = faces.some((face) => face.latin) ? faces.filter((face) => face.latin) : faces;
-  return pool.find((face) => face.italic === italic && weight >= face.minWeight && weight <= face.maxWeight);
+  const matching = faces.filter(face => face.italic === italic && weight >= face.minWeight && weight <= face.maxWeight);
+  return matching.find(face => !face.unicodeRange) ?? matching.find(face => face.latin) ?? matching[0];
 }

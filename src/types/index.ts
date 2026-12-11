@@ -16,6 +16,7 @@ export interface TextBox {
   fontSize: number;
   fontColor: string;
   fontFamily: string;
+  fontAsset?: { url: string; sha256: string };
   /** CSS weight 100–900. Missing means 400. */
   fontWeight?: number;
   /** Italic cut of fontWeight. Missing means roman. */
@@ -166,6 +167,7 @@ export type QrEyeDotShape =
 export type QrCenterShape = 'square' | 'circle' | 'rounded' | 'shield' | 'diamond';
 
 export interface QrStyleConfig {
+  quietZone?: boolean;
   bodyShape?: QrBodyShape;
   eyeFrameShape?: QrEyeFrameShape;
   eyeDotShape?: QrEyeDotShape;

@@ -8,12 +8,11 @@ import {
   downloadErrorReport,
   sanitizeFilename,
   hasFileSystemAccess,
-  streamToFile,
   resolveFieldValue,
 } from '../../lib/utils';
 import { generateCertificate } from '../../lib/certificate-engine';
 import { collectFontFaces } from '../../lib/font-face';
-import { ensureFontsLoaded, loadFontsForWorker, type WorkerFontData } from '../../lib/font-loader';
+import { requireFontsLoaded, loadFontsForWorker, type WorkerFontData } from '../../lib/font-loader';
 import { templateImageToBlob } from '../../lib/render-service';
 import { buildVerifyUrlFor } from '../../lib/verification-links';
 import {
@@ -67,6 +66,7 @@ class BoundedZipQueue implements AsyncIterable<ZipEntry> {
   close(): void {
     if (this.closed) return;
     this.closed = true;
+    this.wakeDrainWaiters();
     for (const waiter of this.itemWaiters) waiter({ value: undefined, done: true });
     this.itemWaiters = [];
   }
@@ -100,8 +100,7 @@ interface SavePickerHandle {
 
 /**
  * Opens the save picker BEFORE generation starts (so the ZIP can stream while
- * certificates render). Returns null when the user cancelled or the browser
- * has no File System Access API — callers then use the accumulate-then-zip path.
+ * certificates render). A browser without a usable disk writer falls back to ZIP parts.
  */
 async function openSavePicker(filename: string): Promise<SaveWritable | null> {
   if (!hasFileSystemAccess()) return null;
@@ -115,7 +114,7 @@ async function openSavePicker(filename: string): Promise<SaveWritable | null> {
     });
     return await handle.createWritable();
   } catch (err) {
-    if (err instanceof Error && err.name === 'AbortError') return null;
+    if (err instanceof Error && err.name === 'AbortError') throw err;
     console.warn('[Streamed ZIP] picker failed, falling back to in-memory archive:', err);
     return null;
   }
@@ -217,6 +216,7 @@ export function useCertificateBatchGenerator() {
   const [retryQueue, setRetryQueue] = useState<FailedRecord[]>([]);
   const [generationRecords, setGenerationRecords] = useState<CertificateGenerationRecord[]>([]);
   const [zipBlob, setZipBlob] = useState<Blob | null>(null);
+  const [archiveNotice, setArchiveNotice] = useState('');
   const [isReportOpen, setIsReportOpen] = useState(false);
 
   const pauseRef = useRef(false);
@@ -226,6 +226,7 @@ export function useCertificateBatchGenerator() {
   const generateInFlightRef = useRef(false);
   const [localPaused, setLocalPaused] = useState(false);
   const workerPoolRef = useRef<CertificateWorkerPool | null>(null);
+  const streamController = useRef<AbortController | null>(null);
 
   // Accumulated successful certificates across initial run and retries
   const successfulCertsRef = useRef<Map<number, GeneratedCertItem>>(new Map());
@@ -239,13 +240,16 @@ export function useCertificateBatchGenerator() {
   const isReady = Boolean(
     templateImage &&
       csvData.length > 0 &&
-      validBoxes.length > 0 &&
+      (validBoxes.length > 0 || useQr) &&
       (!useQr || isBatchRegistered)
   );
 
   // Clean up workers on unmount
   useEffect(() => {
     return () => {
+      abortRef.current = true;
+      pauseRef.current = false;
+      streamController.current?.abort();
       if (workerPoolRef.current) {
         workerPoolRef.current.terminate();
         workerPoolRef.current = null;
@@ -283,33 +287,9 @@ export function useCertificateBatchGenerator() {
       if (zipFiles.length === 0) return null;
       const zipFilename = buildZipFilename(eventName);
 
-      let finalBlob: Blob | null = null;
-
-      if (hasFileSystemAccess()) {
-        try {
-          const zipResponse = downloadZip(zipFiles);
-          if (zipResponse.body) {
-            const streamed = await streamToFile(zipResponse.body, zipFilename);
-            if (!streamed) {
-              finalBlob = await downloadZip(zipFiles).blob();
-            }
-          } else {
-            finalBlob = await downloadZip(zipFiles).blob();
-            downloadBlob(finalBlob, zipFilename);
-          }
-        } catch (err) {
-          console.warn('[FSA stream fallback to blob]:', err);
-          finalBlob = await downloadZip(zipFiles).blob();
-          downloadBlob(finalBlob, zipFilename);
-        }
-      } else {
-        finalBlob = await downloadZip(zipFiles).blob();
-        downloadBlob(finalBlob, zipFilename);
-      }
-
-      if (finalBlob) {
-        setZipBlob(finalBlob);
-      }
+      const finalBlob = await downloadZip(zipFiles).blob();
+      downloadBlob(finalBlob, zipFilename);
+      setZipBlob(finalBlob);
       return finalBlob;
     },
     [eventName]
@@ -344,6 +324,7 @@ export function useCertificateBatchGenerator() {
       try {
       setLocalPaused(false);
       setError(null);
+      setArchiveNotice('');
       setIsReportOpen(false);
 
       const startTime = Date.now();
@@ -376,14 +357,33 @@ export function useCertificateBatchGenerator() {
       // they render, so peak memory stays bounded regardless of batch size.
       // Retries, pool fallback and non-FSA browsers use the accumulate path.
       // ---------------------------------------------------------------
-      const ZIP_STREAM_FAIL_MESSAGE =
-        'Streaming ZIP failed — the archive on disk is incomplete. Check disk space and re-run the batch.';
       let zipQueue: BoundedZipQueue | null = null;
       let zipWritable: SaveWritable | null = null;
       let zipPipe: Promise<void> | null = null;
       let zipStreamError: unknown = null;
+      const streamAbort = new AbortController();
+      streamController.current = streamAbort;
+      streamAbort.signal.addEventListener('abort', () => zipQueue?.close(), { once: true });
       const streamedRowIndexes = new Set<number>();
       const streamTimestamp = new Date();
+      let part = 0;
+      let partBytes = 0;
+      let partItems: GeneratedCertItem[] = [];
+      const remember = (cert: GeneratedCertItem) => {
+        successfulCertsRef.current.set(cert.rowIndex,cert);
+        partItems.push(cert);
+        partBytes += (cert.pngBlob?.size ?? 0) + (cert.pdfBlob?.size ?? 0) + (cert.jpgBlob?.size ?? 0);
+      };
+      const flushPart = async (last: boolean) => {
+        if (!partItems.length || (partBytes < 64 * 1024 * 1024 && !(last && part))) return;
+        const entries = partItems.flatMap(cert => certZipEntries(cert, exportFormats, streamTimestamp));
+        const blob = await downloadZip(entries).blob();
+        const name = buildZipFilename(eventName).replace(/\.zip$/, `_part-${++part}.zip`);
+        downloadBlob(blob,name);
+        for (const cert of partItems) successfulCertsRef.current.set(cert.rowIndex,{ rowIndex:cert.rowIndex,filename:cert.filename });
+        partItems = [];
+        partBytes = 0;
+      };
 
       const revertStreamedRows = () => {
         // Forget rows whose blobs were already streamed so the accumulate
@@ -395,6 +395,8 @@ export function useCertificateBatchGenerator() {
       };
       const discardStream = async () => {
         zipQueue?.close();
+        streamAbort.abort();
+        await zipPipe;
         zipQueue = null;
         if (zipWritable) {
           const discarded = zipWritable.abort?.('discarded');
@@ -413,7 +415,7 @@ export function useCertificateBatchGenerator() {
           const zipResponse = downloadZip(zipQueue);
           zipPipe = (
             zipResponse.body
-              ? zipResponse.body.pipeTo(writable)
+              ? zipResponse.body.pipeTo(writable, {signal:streamAbort.signal})
               : Promise.reject(new Error('ZIP stream unavailable'))
           ).catch((err: unknown) => {
             zipStreamError = err;
@@ -432,17 +434,20 @@ export function useCertificateBatchGenerator() {
         generated: successfulCertsRef.current.size,
       });
 
-      const fontFaces = collectFontFaces(boxes, defaultFont ? [defaultFont] : []);
+      const fontFaces = collectFontFaces(validBoxes);
 
       let workerFonts: WorkerFontData[] = [];
       try {
         const [loadedWorkerFonts] = await Promise.all([
           loadFontsForWorker(fontFaces),
-          ensureFontsLoaded(fontFaces),
+          requireFontsLoaded(fontFaces),
         ]);
         workerFonts = loadedWorkerFonts;
       } catch (fontErr) {
-        console.warn('[Batch Generator] Font preloading error:', fontErr);
+        await discardStream();
+        setError(fontErr instanceof Error ? fontErr.message : 'Certificate fonts are unavailable.');
+        setProgress(DEFAULT_PROGRESS);
+        return;
       }
 
       if (!isRetry) {
@@ -512,7 +517,7 @@ export function useCertificateBatchGenerator() {
           const genStartTime = performance.now();
 
           let totalCompleted = 0;
-          const SUB_BATCH_SIZE = Math.max(workerCount * 2, 8);
+          const SUB_BATCH_SIZE = zipQueue ? Math.max(workerCount * 2, 8) : Math.max(1,Math.min(workerCount, Math.floor(64*1024*1024 / (templateImage.width*templateImage.height*4*activeFormatsList.length))));
 
           for (let chunkIdx = 0; chunkIdx < tasks.length; chunkIdx += SUB_BATCH_SIZE) {
             if (abortRef.current) break;
@@ -527,6 +532,9 @@ export function useCertificateBatchGenerator() {
             await pool.processChunk(currentSubTasks, (result) => {
               if (abortRef.current) return;
               totalCompleted++;
+              if (result.blobs && activeFormatsList.some(format => !result.blobs?.[format])) {
+                result.error = 'The renderer did not produce every requested file.';
+              }
               if (result.blobs && !result.error) {
                 const certItem: GeneratedCertItem = {
                   rowIndex: result.rowIndex,
@@ -546,9 +554,9 @@ export function useCertificateBatchGenerator() {
                   });
                 } else {
                   // Store successful blob in memory - do NOT stream success log records to React state
-                  successfulCertsRef.current.set(result.rowIndex, certItem);
+                  remember(certItem);
                 }
-              } else if (result.error) {
+              } else {
                 // Only track and stream failure logs
                 const errorMsg = result.error || 'Generation failed';
                 const rowObj = rowByIndex.get(result.rowIndex) || {};
@@ -585,11 +593,11 @@ export function useCertificateBatchGenerator() {
 
             // Backpressure: let the ZIP stream drain before rendering more.
             if (zipQueue) await zipQueue.waitForDrain(SUB_BATCH_SIZE * 3);
+            else await flushPart(false);
             if (zipStreamError) {
               // Disk/stream failure mid-run: regenerate everything already
               // streamed via the accumulate path instead.
-              revertStreamedRows();
-              await discardStream();
+              throw zipStreamError;
             }
           }
 
@@ -597,29 +605,12 @@ export function useCertificateBatchGenerator() {
           if (zipQueue) {
             if (abortRef.current) {
               // Match non-streaming behavior: an aborted run leaves no archive.
-              zipQueue.close();
-              const discarded = zipWritable?.abort?.('Generation aborted');
-              await discarded?.catch(() => undefined);
+              await discardStream();
+              revertStreamedRows();
             } else {
               zipQueue.close();
               if (zipPipe) await zipPipe;
-              if (zipStreamError) {
-                // The archive on disk is incomplete: mark streamed rows failed
-                // so they land in the retry queue.
-                const timestamp = new Date().toLocaleTimeString();
-                for (const rowIndex of streamedRowIndexes) {
-                  const rowData = rowByIndex.get(rowIndex);
-                  failedMapRef.current.set(rowIndex, { error: ZIP_STREAM_FAIL_MESSAGE, timestamp });
-                  errorsRef.current.push({
-                    rowIndex,
-                    name: rowData ? getFilenameBasis(rowData) : `row ${rowIndex}`,
-                    row: rowData ?? {},
-                    error: ZIP_STREAM_FAIL_MESSAGE,
-                  });
-                  successfulCertsRef.current.delete(rowIndex);
-                }
-                setError(ZIP_STREAM_FAIL_MESSAGE);
-              }
+              if (zipStreamError) throw zipStreamError;
             }
             zipQueue = null;
             zipWritable = null;
@@ -684,13 +675,14 @@ export function useCertificateBatchGenerator() {
               canvas: fallbackCanvas,
             });
 
-            successfulCertsRef.current.set(rowIndex, {
+            remember({
               rowIndex,
               filename,
               pngBlob: cert.pngBlob,
               jpgBlob: cert.jpgBlob,
               pdfBlob: cert.pdfBlob,
             });
+            await flushPart(false);
           } catch (err) {
             const errorMsg = err instanceof Error ? err.message : 'Generation failed';
             const timestamp = new Date().toLocaleTimeString();
@@ -783,8 +775,10 @@ export function useCertificateBatchGenerator() {
       // Step 6: Build ZIP Archive via client-zip (skipped when the streaming
       // archive already delivered every file straight to disk).
       const allSuccessfulCerts = Array.from(successfulCertsRef.current.values());
+      if (!abortRef.current) await flushPart(true);
       const streamedArchiveDelivered = streamedRowIndexes.size > 0 && !abortRef.current;
-      if (allSuccessfulCerts.length > 0 && !abortRef.current && !streamedArchiveDelivered) {
+      if (part) setArchiveNotice(`Large export downloaded in ${part} numbered ZIP part${part === 1 ? '' : 's'}.`);
+      if (!part && allSuccessfulCerts.length > 0 && !abortRef.current && !streamedArchiveDelivered) {
         setProgress((prev) => ({
           ...prev,
           status: 'zipping',
@@ -824,7 +818,11 @@ export function useCertificateBatchGenerator() {
 
       setRetryQueue(currentErrors);
 
+      } catch (error) {
+        if (!(error instanceof Error && error.name === 'AbortError')) setError(error instanceof Error ? error.message : 'Could not finish the ZIP archive.');
+        setProgress(DEFAULT_PROGRESS);
       } finally {
+        streamController.current = null;
         generateInFlightRef.current = false;
       }
     },
@@ -872,6 +870,7 @@ export function useCertificateBatchGenerator() {
   const handleStop = () => {
     abortRef.current = true;
     pauseRef.current = false;
+    streamController.current?.abort();
     setLocalPaused(false);
     setIsReportOpen(false);
     if (workerPoolRef.current) {
@@ -910,6 +909,7 @@ export function useCertificateBatchGenerator() {
 
   return {
     progress,
+    archiveNotice,
     logs,
     retryQueue,
     localPaused,
@@ -927,6 +927,6 @@ export function useCertificateBatchGenerator() {
     handleDone,
     handleDownloadErrorReport,
     handleDownloadZip: handleDownloadZipArchive,
-    hasZipArchive: Boolean(zipBlob || successfulCertsRef.current.size > 0),
+    hasZipArchive: Boolean(zipBlob || Array.from(successfulCertsRef.current.values()).some(cert => cert.pdfBlob || cert.jpgBlob || cert.pngBlob)),
   };
 }

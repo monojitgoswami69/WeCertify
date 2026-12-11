@@ -169,7 +169,7 @@ export function EmailSidebar() {
             {connectedGoogleAccount?.email === loginEmail && !checkingConnection && (
               <button type="button" onClick={() => void disconnect()} disabled={isSending || disconnecting}
                 className="text-xs font-semibold text-stone-600 hover:text-red-700 disabled:opacity-50">
-                {disconnecting ? 'Disconnecting…' : 'Disconnect Gmail'}
+                {disconnecting ? 'Disconnecting…' : 'Disconnect browser Gmail'}
               </button>
             )}
           </div>

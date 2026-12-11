@@ -13,7 +13,7 @@ import {
 } from '../../lib/utils';
 import { generateCertificate } from '../../lib/certificate-engine';
 import { collectFontFaces } from '../../lib/font-face';
-import { ensureFontsLoaded, loadFontsForWorker } from '../../lib/font-loader';
+import { requireFontsLoaded, loadFontsForWorker } from '../../lib/font-loader';
 import {
   createPooledRenderer,
   templateImageToBlob,
@@ -22,6 +22,7 @@ import {
 import { CertificateWorkerPool } from '../../lib/worker-pool';
 import { buildVerifyUrlFor } from '../../lib/verification-links';
 import { selectRecipientName } from '../../lib/batch-review';
+import { mergeMailSubject } from '../../lib/mail-preferences';
 import type { CsvRow, EmailProgress, EmailDeliveryRecord, EmailDeliveryStatus } from '../../types';
 
 export interface FailedRecord {
@@ -115,19 +116,20 @@ export function useEmailBatchRunner() {
   const isReady = Boolean(
     templateImage &&
       csvData.length > 0 &&
-      validBoxes.length > 0 &&
+      (validBoxes.length > 0 || useQr) &&
       emailColumn &&
       hasMailingAccount &&
       (emailSettings.attachPdf || attachImage) &&
       isBatchRegistered && !registrationDirty
   );
 
-  const getDisplayName = useCallback((row: CsvRow) => selectRecipientName(row, boxes), [boxes]);
+  const nameColumn = useAppStore(state => state.nameColumn);
+  const getDisplayName = useCallback((row: CsvRow) => selectRecipientName(row, nameColumn), [nameColumn]);
 
   const sendBatch = useCallback(
     async (records: Array<{ rowIndex: number; row: CsvRow }>, isRetry: boolean = false) => {
       if (sendInFlightRef.current) return;
-      if (!templateImage || validBoxes.length === 0) return;
+      if (!templateImage || (!validBoxes.length && !useQr)) return;
 
       // Read registration at call time: registering does not re-create this callback
       const { isBatchRegistered, registeredCertIds, verificationOrigin, registrationDirty, registrationEventId } = useAppStore.getState();
@@ -186,8 +188,8 @@ export function useEmailBatchRunner() {
         records: Array.from(deliveryRecordsRef.current.values()),
       });
 
-      const fontFaces = collectFontFaces(boxes, defaultFont ? [defaultFont] : []);
-      await ensureFontsLoaded(fontFaces);
+      const fontFaces = collectFontFaces(validBoxes);
+      await requireFontsLoaded(fontFaces);
 
       if (!isRetry) {
         setLogs({ firstSent: null, lastSent: null, totalElapsed: 0 });
@@ -398,10 +400,11 @@ export function useEmailBatchRunner() {
               });
             }
 
-            const subject = replaceTemplateVariables(emailSettings.subject, row);
-            const bodyPlain = replaceTemplateVariables(emailSettings.bodyPlain, row);
+            const values = { ...row, Name: displayName, Email: email };
+            const subject = mergeMailSubject(emailSettings.subject, values);
+            const bodyPlain = replaceTemplateVariables(emailSettings.bodyPlain, values, { required: true });
             const bodyHtml = emailSettings.bodyHtml.trim()
-              ? replaceTemplateVariables(emailSettings.bodyHtml, row, { html: true })
+              ? replaceTemplateVariables(emailSettings.bodyHtml, values, { html: true, required: true })
               : '';
 
             const result = await sendWithRateLimit({

@@ -165,13 +165,14 @@ describe('certificate-engine preview scaling', () => {
   });
 
   it('supersamples low-resolution templates for crisp export and keeps high-res templates at 1x', () => {
-    expect(computeExportScale(842, 595)).toBe(3);
-    expect(computeExportScale(1920, 1080)).toBe(2);
-    expect(computeExportScale(2000, 1414)).toBe(2);
+    expect(computeExportScale(842, 595)).toBe(2400 / 842);
+    expect(computeExportScale(1920, 1080)).toBe(1.25);
+    expect(computeExportScale(2000, 1414)).toBe(1.2);
+    expect(computeExportScale(2399, 1200)).toBe(2400 / 2399);
     expect(computeExportScale(3508, 2480)).toBe(1);
   });
 
-  it('exports supersampled 3x JPG/PDF for 842x595 templates and embeds lossless PNG in PDF when compact', async () => {
+  it('exports a 2400px JPG/PDF for 842x595 QR templates and embeds lossless PNG in compact PDFs', async () => {
     const { canvas, ctx, toBlob } = createMockCanvas();
     // Minimal 1x1 valid PNG bytes so jsPDF addImage parses dimensions cleanly
     const tinyPngBytes = Uint8Array.from(
@@ -198,10 +199,9 @@ describe('certificate-engine preview scaling', () => {
       includePdf: true,
     });
 
-    // Backing buffer is 3x (2526x1785), while logical PDF page size remains 842x595.
-    expect(canvas.width).toBe(842 * 3);
-    expect(canvas.height).toBe(595 * 3);
-    expect(ctx.scale).toHaveBeenCalledWith(3, 3);
+    expect(canvas.width).toBe(2400);
+    expect(canvas.height).toBe(Math.floor(595 * (2400 / 842)));
+    expect(ctx.scale).toHaveBeenCalledWith(canvas.width / 842, canvas.height / 595);
     expect(toBlob).toHaveBeenCalledWith(expect.any(Function), 'image/jpeg', EXPORT_JPEG_QUALITY);
     expect(out.jpgBlob).toBeDefined();
     expect(out.pdfBlob).toBeDefined();

@@ -23,18 +23,16 @@ export function computeExportScale(
 ): number {
   // Text and a QR are drawn as vectors. Without a QR, the uploaded artwork
   // stays at its own size. Stretching a photo only makes the PNG larger.
-  if (options?.hasQr === false) return 1;
   const safeW = Math.max(1, width);
   const safeH = Math.max(1, height);
   const longest = Math.max(safeW, safeH);
   const area = safeW * safeH;
   if (area > MAX_EXPORT_PIXELS) return Math.sqrt(MAX_EXPORT_PIXELS / area);
-  if (longest >= MIN_EXPORT_LONG_EDGE) return 1;
+  if (options?.hasQr === false || longest >= MIN_EXPORT_LONG_EDGE) return 1;
+  return Math.min(MAX_EXPORT_SCALE, MIN_EXPORT_LONG_EDGE / longest, Math.sqrt(MAX_EXPORT_PIXELS / area));
+}
 
-  const desired = Math.min(MAX_EXPORT_SCALE, Math.ceil(MIN_EXPORT_LONG_EDGE / longest));
-  let scale = desired;
-  while (scale > 1 && area * scale * scale > MAX_EXPORT_PIXELS) {
-    scale -= 1;
-  }
-  return Math.max(1, scale);
+export function pdfPagePixels(width: number, height: number): [number, number] {
+  const scale = Math.min(1, 10800 / Math.max(width, height));
+  return [width * scale, height * scale];
 }

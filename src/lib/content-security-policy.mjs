@@ -1,6 +1,6 @@
 function workerConnectSources() {
   try {
-    const url = new URL(process.env.WORKER_URL ?? '');
+    const url = new URL(process.env.WORKER_PUBLIC_URL || process.env.WORKER_URL || '');
     const wsProtocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
     return ` ${url.origin} ${wsProtocol}//${url.host}`;
   } catch {
@@ -18,8 +18,9 @@ function getR2Origin() {
   return 'https://assets.wecertify.tech';
 }
 
-export function appContentSecurityPolicy(nonce = '') {
+export function appContentSecurityPolicy(nonce = '', requestUrl) {
   const isDev = process.env.NODE_ENV === 'development';
+  const localHttp = requestUrl && requestUrl.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(requestUrl.hostname);
   const r2Origin = getR2Origin();
   return [
     "default-src 'self'",
@@ -34,6 +35,6 @@ export function appContentSecurityPolicy(nonce = '') {
     "base-uri 'self'",
     "form-action 'self'",
     "frame-ancestors 'none'",
-    ...(isDev ? [] : ['upgrade-insecure-requests']),
+    ...(isDev || localHttp ? [] : ['upgrade-insecure-requests']),
   ].join('; ');
 }

@@ -1,4 +1,5 @@
 'use client';
+import { dialogFocus } from '../ui/dialog-focus';
 
 import { useEffect, useState } from 'react';
 import { X, Plus, Trash2, Table2 } from 'lucide-react';
@@ -53,8 +54,11 @@ export function CsvDrafterModal({ open, onClose }: { open: boolean; onClose: () 
 
   const addRow = () => rows.length < MAX_ROWS && setRows((prev) => [...prev, headers.map(() => '')]);
   const removeRow = (r: number) => setRows((prev) => prev.filter((_, i) => i !== r));
-  const addColumn = () =>
-    headers.length < MAX_COLS && setHeaders((prev) => [...prev, `Column ${prev.length + 1}`]);
+  const addColumn = () => {
+    if (headers.length >= MAX_COLS) return;
+    setHeaders((prev) => [...prev, `Column ${prev.length + 1}`]);
+    setRows((prev) => prev.map((row) => [...row, '']));
+  };
   const removeColumn = (c: number) => {
     setHeaders((prev) => prev.filter((_, i) => i !== c));
     setRows((prev) => prev.map((row) => row.filter((_, i) => i !== c)));
@@ -91,6 +95,7 @@ export function CsvDrafterModal({ open, onClose }: { open: boolean; onClose: () 
       className="fixed inset-0 z-50 bg-stone-950/60 backdrop-blur-xs flex items-center justify-center p-4 animate-fade-in"
       onClick={onClose}
       role="dialog"
+      ref={dialogFocus}
       aria-modal="true"
       aria-label="Draft CSV"
     >

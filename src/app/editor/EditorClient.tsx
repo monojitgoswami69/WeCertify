@@ -27,16 +27,22 @@ import { MailQueueBanner } from '../../components/account/MailQueueBanner';
 import { decodeArtworkBlob, loadWorkspace } from '../../lib/workspace-loader';
 import { hashTemplateFile } from '../../lib/template-autosave';
 import {
-  fetchWorkspaceDraft,
-  saveWorkspaceDraft,
-  deleteWorkspaceDraft,
+  WorkspaceDraftSession,
   type DraftState,
 } from '../../lib/draft-autosave';
 import { apiFetch } from '../../lib/api-client';
 import { imageSourceToBlob } from '../../lib/utils';
 import { useRouter, useSearchParams } from 'next/navigation';
+import { useAuthStore } from '../../store/useAuthStore';
+import { DraftSessionContext } from '../../components/sidebar/useBatchRegistration';
+import { dialogFocus } from '../../components/ui/dialog-focus';
 
 function WorkspaceContent() {
+  const owner = useAuthStore(state => state.user?.userId ?? '');
+  const [session] = useState(() => new WorkspaceDraftSession(owner));
+  const [draftReady, setDraftReady] = useState(false);
+  const [resumeEvent, setResumeEvent] = useState<string | null>(null);
+  const [mobileCanvas, setMobileCanvas] = useState(false);
   const {
     templateImage,
     templateFile,
@@ -68,6 +74,8 @@ function WorkspaceContent() {
     defaultFontSize,
     defaultFontColor,
     csvHeaders,
+    nameColumn,
+    emailColumn,
     setEmailSettings,
     setDefaultFont,
     setDefaultFontSize,
@@ -107,23 +115,23 @@ function WorkspaceContent() {
   const [draftNotice, setDraftNotice] = useState<string | null>(null);
   const [recoveringDraft, setRecoveringDraft] = useState(false);
   const missingArtworkDraftRef = useRef<DraftState | null>(null);
-  const draftCheckedRef = useRef(false);
   const draftSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hydratedFromEvent = Boolean(copyEventId || templateIdParam || legacyEventName || legacyEventId);
 
   useEffect(() => {
-    if (hydratedFromEvent || draftCheckedRef.current) return;
-    draftCheckedRef.current = true;
-    const state = useAppStore.getState();
-    const clean =
-      !state.templateImage && state.csvData.length === 0 && state.boxes.length === 0 && !state.eventName;
-    if (!clean) return;
-    void fetchWorkspaceDraft().then((draft) => {
+    let current = true;
+    void session.read().then((result) => {
+      if (!current) return;
+      setDraftReady(true);
+      if (hydratedFromEvent) return;
+      const draft = result.draft?.state;
+      setResumeEvent(result.issuanceEventId);
       if (draft && (draft.templateRef || draft.csvRows.length > 0 || draft.boxes.length > 0 || draft.eventName)) {
         setDraftRecovery(draft);
       }
-    }).catch(() => setDraftNotice('Could not check for a previous workspace draft.'));
-  }, [hydratedFromEvent]);
+    }).catch(() => { if (current) setDraftNotice('Could not check for a previous workspace draft. Reload before saving.'); });
+    return () => { current = false; };
+  }, [session, hydratedFromEvent]);
 
   useEffect(() => {
     const draft = missingArtworkDraftRef.current;
@@ -149,7 +157,7 @@ function WorkspaceContent() {
   }, [templateFile, templateImage, setBoxes, setQrZones, setImages]);
 
   useEffect(() => {
-    if (hydratedFromEvent || !templateImage || draftRecovery || recoveringDraft || missingArtworkDraftRef.current || issuanceStarted || isBatchRegistering) return;
+    if (!draftReady || isHydrating || resumeEvent || (!templateImage && !csvData.length && !eventName) || draftRecovery || recoveringDraft || missingArtworkDraftRef.current || issuanceStarted || isBatchRegistering) return;
     if (draftSaveTimerRef.current) clearTimeout(draftSaveTimerRef.current);
     let current = true;
     draftSaveTimerRef.current = setTimeout(async () => {
@@ -157,7 +165,9 @@ function WorkspaceContent() {
         ? await hashTemplateFile(templateFile).catch(() => null)
         : null;
       if (!current) return;
-      void saveWorkspaceDraft({
+      void session.write({ state: {
+        nameColumn,
+        emailColumn,
         eventName,
         eventLabel,
         csvHeaders,
@@ -171,7 +181,7 @@ function WorkspaceContent() {
         defaultFont: defaultFont ?? undefined,
         defaultFontSize: defaultFontSize ?? undefined,
         defaultFontColor: defaultFontColor ?? undefined,
-        templateRef: templateFile
+        templateRef: templateFile && templateImage
           ? {
               fileName: templateFile.name,
               width: templateImage.naturalWidth,
@@ -179,7 +189,7 @@ function WorkspaceContent() {
               ...(imageHash ? { imageHash } : {}),
             }
           : null,
-      }).then(() => {
+      } }).then(() => {
         if (current) setDraftNotice(null);
       }).catch((error: unknown) => {
         if (current) setDraftNotice(error instanceof Error ? error.message : 'Workspace autosave failed.');
@@ -190,7 +200,7 @@ function WorkspaceContent() {
       if (draftSaveTimerRef.current) clearTimeout(draftSaveTimerRef.current);
     };
   }, [
-    hydratedFromEvent,
+    session, draftReady, isHydrating, resumeEvent,
     eventLabel,
     issuanceStarted,
     isBatchRegistering,
@@ -200,6 +210,8 @@ function WorkspaceContent() {
     csvData,
     csvReview,
     csvHeaders,
+    nameColumn,
+    emailColumn,
     csvFile,
     boxes,
     qrZones,
@@ -221,7 +233,7 @@ function WorkspaceContent() {
       try {
         const base = draft.templateRef.fileName.replace(/\.[^/.]+$/, '').trim().toLowerCase();
         const names = [base, draft.eventName.trim().toLowerCase()].filter(Boolean);
-        const res = await apiFetch('/api/templates');
+        const res = await apiFetch('/api/templates?summary=1');
         if (!res.ok) throw new Error('Could not load saved templates');
         const data = await res.json();
         const templates: Array<{ id: string; name: string; imageHash?: string | null; width?: number; height?: number }> = data.templates ?? [];
@@ -245,12 +257,14 @@ function WorkspaceContent() {
         }
         const file = new File([blob], draft.templateRef.fileName, { type: blob.type || 'image/png' });
         const image = await decodeArtworkBlob(blob);
+        if (useAuthStore.getState().user?.userId !== owner) return;
         setTemplate(file, image, `${template.name} (recovered)`);
       } catch {
         missingArtworkDraftRef.current = draft;
         setDraftNotice(`Upload ${draft.templateRef.fileName} again to restore the recovered layout on its original artwork.`);
       }
     }
+    if (useAuthStore.getState().user?.userId !== owner) return;
     try {
       setEventName(draft.eventName || '');
       setEventLabel(draft.eventLabel || '');
@@ -263,12 +277,15 @@ function WorkspaceContent() {
         const blob = new Blob(['\uFEFF' + csvContent], { type: 'text/csv;charset=utf-8;' });
         const file = new File([blob], draft.csvFileName || 'recovered-roster.csv', { type: 'text/csv' });
         setCsvData(file, draft.csvHeaders, draft.csvRows, draft.csvReview);
+        if (draft.nameColumn && draft.csvHeaders.includes(draft.nameColumn)) useAppStore.setState({ nameColumn: draft.nameColumn });
+        if (draft.emailColumn && draft.csvHeaders.includes(draft.emailColumn)) useAppStore.getState().setEmailColumn(draft.emailColumn);
       }
       if (!missingArtworkDraftRef.current) {
         setBoxes(draft.boxes || []);
         setQrZones(draft.qrZones || []);
         setImages(draft.images || []);
       }
+      if (draft.issuanceEventId) useAppStore.setState({ registrationEventId: draft.issuanceEventId });
       if (draft.emailSettings) {
         const { attachJpg, attachPng, ...rest } = draft.emailSettings;
         setEmailSettings({
@@ -288,6 +305,7 @@ function WorkspaceContent() {
       setRecoveringDraft(false);
     }
   }, [
+    owner,
     draftRecovery,
     recoveringDraft,
     setEventName,
@@ -363,7 +381,7 @@ function WorkspaceContent() {
     return (
       <div className="animate-fade-in h-screen h-dvh flex flex-col bg-slate-50">
         <main className="flex-1 flex overflow-hidden">
-          <EmailSidebar />
+          <DraftSessionContext.Provider value={draftReady && !resumeEvent ? session : null}><EmailSidebar /></DraftSessionContext.Provider>
           <EmailPreviewPane />
         </main>
       </div>
@@ -373,10 +391,11 @@ function WorkspaceContent() {
   return (
     <div className="animate-fade-in h-screen h-dvh flex flex-col bg-slate-50 overflow-hidden">
       <MailQueueBanner />
+      <button className="py-2 text-sm underline md:hidden" onClick={() => setMobileCanvas(!mobileCanvas)}>{mobileCanvas ? 'Show editing controls' : 'Show canvas'}</button>
       <div className="flex min-h-0 flex-1">
       <aside
         style={{ width: `min(${sidebarWidth}px, 100vw)` }}
-        className="relative bg-white border-r border-slate-500/80 flex-shrink-0 flex flex-col h-full w-full md:w-auto max-w-full md:max-w-[75vw]"
+        className={`relative bg-white border-r border-slate-500/80 flex-shrink-0 ${mobileCanvas ? 'hidden md:flex' : 'flex'} flex-col h-full w-full md:w-auto max-w-full md:max-w-[75vw]`}
       >
         <ResizeHandle />
         <SidebarHeader />
@@ -385,7 +404,9 @@ function WorkspaceContent() {
         <div className="flex-1 p-3.5 space-y-3.5 overflow-y-auto">
           {/* Step 1 */}
           {draftNotice && <p role="status" className="text-xs font-semibold text-amber-800">{draftNotice}</p>}
-          {draftRecovery && (
+          {resumeEvent && <div className="space-y-2 border-b py-3 text-sm"><a href={`/dashboard?eventId=${encodeURIComponent(resumeEvent)}`} className="underline">Open the previous issuance attempt in the dashboard</a>
+            <button onClick={() => { void session.write(null).then(() => { setResumeEvent(null); setDraftRecovery(null); }).catch(e => setDraftNotice(e.message)); }}>Start a new draft</button></div>}
+          {draftRecovery && !resumeEvent && (
             <div className="mb-3 p-3 rounded-xl border border-amber-200 bg-amber-50/80 text-xs">
               <p className="font-semibold text-amber-800">
                 Recover your previous session?
@@ -408,7 +429,7 @@ function WorkspaceContent() {
                   disabled={recoveringDraft}
                   onClick={() => {
                     setRecoveringDraft(true);
-                    void deleteWorkspaceDraft().then(() => {
+                    void session.write(null).then(() => {
                       setDraftRecovery(null);
                       setDraftNotice(null);
                     }).catch(() => setDraftNotice('Could not discard the previous draft.'))
@@ -543,6 +564,10 @@ function WorkspaceContent() {
               </p>
 
               <QrZoneCard />
+              {templateImage && <button type="button" className="text-sm underline" onClick={() => {
+                useHistoryStore.getState().pushState(boxes, qrZones, images);
+                useAppStore.getState().addBox({ x: templateImage.width*0.2, y: templateImage.height*0.4, w: templateImage.width*0.6, h: templateImage.height*0.12 });
+              }}>Add text area</button>}
 
               <div className="flex items-center justify-between p-2.5 bg-slate-50 border border-slate-200 rounded-xl">
                 <span className="text-sm font-medium text-slate-700">Preview Data</span>
@@ -578,7 +603,7 @@ function WorkspaceContent() {
 
           {/* Step 5 */}
           <StepCard number={5} title="Generate & Deliver" status={step5Status}>
-            <GenerateButton />
+            <DraftSessionContext.Provider value={draftReady && !resumeEvent ? session : null}><GenerateButton /></DraftSessionContext.Provider>
             <SpotCheckButton />
             {error && (
               <div className="mt-3 p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-600">
@@ -598,7 +623,7 @@ function WorkspaceContent() {
       {/* Small Screen / Mobile Warning Modal */}
       {isNarrowScreen && !dismissNarrowWarning && (
         <div className="fixed inset-0 z-[999] bg-slate-900/80 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-200">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 text-center shadow-2xl border border-slate-200 space-y-4 animate-in zoom-in-95 duration-200">
+          <div role="dialog" aria-modal="true" aria-label="Widescreen display recommended" ref={dialogFocus} className="bg-white rounded-2xl max-w-md w-full p-6 text-center shadow-2xl border border-slate-200 space-y-4 animate-in zoom-in-95 duration-200">
             <div className="w-14 h-14 rounded-2xl bg-amber-100 text-amber-600 flex items-center justify-center mx-auto shadow-sm">
               <Monitor className="w-7 h-7" />
             </div>

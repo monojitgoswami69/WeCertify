@@ -2,7 +2,7 @@ import { log } from '../../../lib/logger';
 import { NextResponse } from 'next/server';
 import { sql } from 'drizzle-orm';
 import { db } from '../../../lib/db';
-import { env } from '../../../lib/env';
+import { assertProductionConfig, env } from '../../../lib/env';
 
 /**
  * Unauthenticated liveness/readiness probe for load balancers, uptime
@@ -18,7 +18,8 @@ export async function GET() {
   }
 
   try {
-    await db.execute(sql`select 1`);
+    assertProductionConfig();
+    await db.execute(sql`select b.authorization_id, c.public_name_hidden from mail_batches b, certificates c limit 0`);
     return NextResponse.json(
       { ok: true, db: 'up' },
       { headers: { 'Cache-Control': 'no-store' } }

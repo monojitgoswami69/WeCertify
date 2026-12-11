@@ -25,8 +25,13 @@ interface AccountRow {
 export async function GET(request: Request) {
   const { denial } = await authorizeAdmin(request);
   if (denial) return denial;
+  const pageParam = new URL(request.url).searchParams.get('page');
+  const page = Number(pageParam ?? 0);
+  if (!Number.isSafeInteger(page) || page < 0 || page > 2_000_000) return NextResponse.json({ detail: 'Invalid accounts page.' }, { status: 400 });
 
   const result = await db.execute(sql`
+    with account_page as (select id,email,created_at,updated_at from users order by created_at desc,id
+      ${pageParam === null ? sql`` : sql`limit 101 offset ${page * 100}`})
     select
       u.email::text as email,
       case
@@ -36,19 +41,16 @@ export async function GET(request: Request) {
         else 'user'
       end as role,
       to_char(u.created_at, 'YYYY-MM-DD') as created_at,
-      (select count(*)::int from events e where e.user_id = u.id) as event_count,
-      (select count(*)::int from certificates c where c.user_id = u.id) as certificate_count,
-      (select count(*)::int from certificates c where c.user_id = u.id and c.status in ('issued','static')) as active_count,
-      (select count(*)::int from certificates c where c.user_id = u.id and c.status = 'revoked') as revoked_count,
-      (select coalesce(sum(c.scan_count), 0)::int from certificates c where c.user_id = u.id) as total_views,
-      (select to_char(max(c.issued_at), 'YYYY-MM-DD') from certificates c where c.user_id = u.id) as last_issued_at,
-      to_char(greatest(
-        u.updated_at,
-        coalesce((select max(c.issued_at) from certificates c where c.user_id = u.id), u.created_at)
-      ), 'YYYY-MM-DD') as last_active_at
-    from users u
+      e.event_count,c.certificate_count,c.active_count,c.revoked_count,c.total_views,
+      to_char(c.last_issued_at,'YYYY-MM-DD') as last_issued_at,
+      to_char(greatest(u.updated_at,c.last_issued_at),'YYYY-MM-DD') as last_active_at
+    from account_page u
     left join platform_access p on p.email = u.email
-    order by u.created_at desc
+    left join (select user_id,count(*)::int event_count from events where user_id in (select id from account_page) group by user_id) e on e.user_id=u.id
+    left join (select user_id,count(*)::int certificate_count,count(*) filter(where status in ('issued','static'))::int active_count,
+      count(*) filter(where status='revoked')::int revoked_count,sum(scan_count) total_views,max(issued_at) last_issued_at
+      from certificates where user_id in (select id from account_page) group by user_id) c on c.user_id=u.id
+    order by u.created_at desc,u.id
   `);
 
   const raw = (result.rows ?? result) as unknown as Record<string, unknown>[];
@@ -65,5 +67,5 @@ export async function GET(request: Request) {
     lastIssuedAt: (r.last_issued_at as string) ?? null,
     lastActiveAt: (r.last_active_at as string) ?? null,
   }));
-  return ok({ accounts: rows });
+  return ok({ accounts: pageParam === null ? rows : rows.slice(0,100), hasMore: pageParam !== null && rows.length > 100 });
 }

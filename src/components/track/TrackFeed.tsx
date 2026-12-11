@@ -5,7 +5,6 @@ import { useEffect, useState } from 'react';
 interface TrackSnapshot {
   batchId: string;
   status: string;
-  statusReason: string | null;
   totalItems: number;
   counts: Record<string, number>;
   startedAt: string | null;
@@ -25,9 +24,25 @@ export function TrackFeed({ batchId }: { batchId: string }) {
   useEffect(() => {
     const controller = new AbortController();
     let socket: WebSocket | null = null;
-    void fetch('/api/track-origin', { signal: controller.signal })
-      .then((response) => response.json())
-      .then((body: { origin?: string | null }) => {
+    let timer: ReturnType<typeof setTimeout>;
+    let retryMs = 1000;
+    let finished = false;
+    function retry() {
+      if (controller.signal.aborted || finished) return;
+      setConnected(false);
+      setProblem('Connection interrupted. Reconnecting…');
+      timer = setTimeout(connect, retryMs);
+      retryMs = Math.min(30000, retryMs * 2);
+    }
+    async function connect() {
+      try {
+        const response = await fetch(`/api/track-origin?batchId=${encodeURIComponent(batchId)}`, { signal: controller.signal });
+        if (controller.signal.aborted) return;
+        if (response.status === 401) { window.location.replace(`/login?returnTo=${encodeURIComponent(window.location.pathname)}`); return; }
+        if (response.status === 403 || response.status === 404) { setProblem('This batch is unavailable for this account.'); return; }
+        if (!response.ok) throw new Error();
+        const body = await response.json();
+        if (controller.signal.aborted) return;
         if (!body.origin) {
           setProblem('The live feed is not configured.');
           return;
@@ -35,21 +50,21 @@ export function TrackFeed({ batchId }: { batchId: string }) {
         const url = new URL(body.origin);
         url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
         url.pathname = `/track/${batchId}`;
+        url.searchParams.set('token', body.token);
         socket = new WebSocket(url);
-        socket.addEventListener('open', () => setConnected(true));
+        socket.addEventListener('open', () => { setConnected(true); setProblem(''); });
         socket.addEventListener('message', (event) => {
           const next = JSON.parse(String(event.data)) as TrackSnapshot;
-          if (next.error) setProblem(next.error);
-          else setSnapshot(next);
+          if (next.error) { finished = true; setProblem(next.error); }
+          else { retryMs = 1000; finished = ['completed','failed','cancelled'].includes(next.status); setSnapshot(next); }
         });
-        socket.addEventListener('close', () => setConnected(false));
-        socket.addEventListener('error', () => setProblem('The live feed disconnected.'));
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setProblem('The live feed is not configured.');
-      });
+        socket.addEventListener('close', retry);
+      } catch { retry(); }
+    }
+    void connect();
     return () => {
       controller.abort();
+      clearTimeout(timer);
       socket?.close();
     };
   }, [batchId]);
@@ -80,7 +95,6 @@ export function TrackFeed({ batchId }: { batchId: string }) {
             {count(snapshot, 'unknown') > 0 ? ` · ${count(snapshot, 'unknown')} unconfirmed` : ''}
             {count(snapshot, 'skipped') > 0 ? ` · ${count(snapshot, 'skipped')} skipped` : ''}
           </p>
-          {snapshot.statusReason && <p className="py-3 text-stone-600">{snapshot.statusReason}</p>}
           {snapshot.startedAt && <p className="py-3 text-stone-600">Started {new Date(snapshot.startedAt).toLocaleString()}</p>}
           {snapshot.completedAt && <p className="py-3 text-stone-600">Finished {new Date(snapshot.completedAt).toLocaleString()}</p>}
         </div>

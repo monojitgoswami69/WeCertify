@@ -3,20 +3,21 @@ import { paintCertificate } from '../../src/lib/certificate-paint.js';
 import type { IssuedEventDesign } from '../../src/lib/event-design.js';
 import { computeExportScale } from '../../src/lib/export-scale.js';
 import { MAX_MAIL_ATTACHMENT_BYTES } from '../../src/lib/mail-staging.js';
-import { collectFontFaces, isGenericFontFamily, storedFontFace, workerFaceFamily } from '../../src/lib/font-face.js';
+import { collectFontFaces, isGenericFontFamily, storedFontFace, workerFaceFamily, issuedLayout } from '../../src/lib/font-face.js';
 import { getFontFamilyCSS } from '../../src/lib/font-loader.js';
 import {
   extractImageDimensions, hasImageMagicBytes, isWithinImagePixelBudget, parseImageDataUrl,
   MAX_BACKGROUND_TEMPLATE_PIXELS, MAX_TEMPLATE_BYTES,
 } from '../../src/lib/image-validation.js';
 import { PRESET_EMBLEMS } from '../../src/lib/qr-renderer.js';
-import { createSignedR2ObjectUrl, extractR2TemplateKey, isR2Configured } from '../../src/lib/r2-storage.js';
+import { createSignedR2ObjectUrl, extractR2TemplateKey, getR2PublicBaseUrl, isR2Configured } from '../../src/lib/r2-storage.js';
 import { sanitizeFilename } from '../../src/lib/utils.js';
 import { buildVerifyUrlFor } from '../../src/lib/verification-links.js';
 import type { EmailSettings, ImageElement, QrZone, TextBox } from '../../src/types/index.js';
-import { ensureWorkerFontsLoaded } from './fonts.js';
+import { registerDesignFonts } from './fonts.js';
 import type { WorkerLogger } from './logger.js';
 import { buildCertificatePdfFromCanvas } from './pdf-writer.js';
+import { benchmarkSizeOverride } from './env.js';
 
 export class CertificateAttachmentSizeError extends Error {}
 
@@ -27,6 +28,7 @@ export interface RenderedMailAttachments {
 }
 
 function paintFontFamily(box: TextBox): string {
+  if (box.fontAsset) return `"WeCertify-${box.fontAsset.sha256}"`;
   const family = (box.fontFamily || '').replace(/['"\\\r\n]/g, '').trim();
   if (!family || isGenericFontFamily(family)) return getFontFamilyCSS(family);
   const face = storedFontFace(box);
@@ -92,7 +94,7 @@ async function loadArtworkBuffer(imageData: string, fetchImpl: typeof fetch): Pr
   if (imageData.startsWith('https://')) {
     const key = extractR2TemplateKey(imageData, 'full');
     if (!key) throw new Error('Template artwork does not match the configured R2 origin');
-    const url = isR2Configured() ? createSignedR2ObjectUrl('GET', key) : imageData;
+    const url = isR2Configured() ? createSignedR2ObjectUrl('GET', key) : `${getR2PublicBaseUrl()}/${key}`;
     return fetchBoundedBytes(url, MAX_TEMPLATE_BYTES, fetchImpl);
   }
   throw new Error('Unsupported template image reference');
@@ -115,14 +117,17 @@ export class WorkerRenderContext {
   private readonly targetH: number;
   private readonly verificationOrigin: string | null | undefined;
   private disposed = false;
+  private readonly releaseFonts: () => void;
 
   private constructor(params: {
     templateImg: Image;
     decorativeImages: Array<{ el: ImageElement; img: Image | null }>;
     qrLogos: Map<string, Image | null>;
     design: IssuedEventDesign;
+    releaseFonts: () => void;
   }) {
     this.templateImg = params.templateImg;
+    this.releaseFonts = params.releaseFonts;
     this.decorativeImages = params.decorativeImages;
     this.qrLogos = params.qrLogos;
     this.boxes = params.design.layoutConfig.boxes;
@@ -141,6 +146,7 @@ export class WorkerRenderContext {
     logger: WorkerLogger,
     fetchImpl: typeof fetch = fetch
   ): Promise<WorkerRenderContext> {
+    design = { ...design, layoutConfig: issuedLayout(design) };
     let rawArtwork: Buffer | null = await loadArtworkBuffer(design.imageData, fetchImpl);
     const dimensions = readRasterDimensions(rawArtwork);
     if (dimensions.width * dimensions.height > MAX_BACKGROUND_TEMPLATE_PIXELS) {
@@ -149,8 +155,6 @@ export class WorkerRenderContext {
     const templateImg = await loadImage(rawArtwork);
     rawArtwork = null;
 
-    await ensureWorkerFontsLoaded(collectFontFaces(design.layoutConfig.boxes), logger, fetchImpl);
-
     let overlayPixels = 0;
     const decodeOverlay = async (src: string): Promise<Image | null> => {
       if (PRESET_EMBLEMS.some((preset) => preset.svgDataUri === src)) {
@@ -158,7 +162,7 @@ export class WorkerRenderContext {
       }
       const parsed = parseImageDataUrl(src);
       const dimensions = parsed?.dimensions;
-      if (!parsed || !dimensions) return null;
+      if (!parsed || !dimensions) throw new Error('Unsupported saved overlay. Use browser delivery for legacy SVG artwork.');
       overlayPixels += dimensions.width * dimensions.height;
       if (overlayPixels > 8_000_000) throw new Error('Certificate overlays exceed the worker pixel budget');
       return loadImage(Buffer.from(parsed.bytes));
@@ -176,7 +180,14 @@ export class WorkerRenderContext {
       }
     }
 
-    return new WorkerRenderContext({ templateImg, decorativeImages, qrLogos, design });
+    const printedBoxes = design.layoutConfig.boxes.filter(box => box.kind === 'static' ? box.staticText?.trim() : box.field?.trim());
+    const releaseFonts = await registerDesignFonts(collectFontFaces(printedBoxes), fetchImpl);
+    try {
+      return new WorkerRenderContext({ templateImg, decorativeImages, qrLogos, design, releaseFonts });
+    } catch (error) {
+      releaseFonts();
+      throw error;
+    }
   }
 
   async render(params: {
@@ -217,7 +228,7 @@ export class WorkerRenderContext {
     let png = params.formats.attachPdf || params.formats.attachPng
       ? await this.reusableCanvas.encode('png') : undefined;
     const pngBytes = png?.byteLength ?? 0;
-    const ignoreSizeLimit = params.enforceSizeLimit === false || process.env.WORKER_BENCH_IGNORE_SIZE_LIMIT === '1';
+    const ignoreSizeLimit = params.enforceSizeLimit === false || benchmarkSizeOverride();
     if (!ignoreSizeLimit && params.formats.attachPng && pngBytes > MAX_MAIL_ATTACHMENT_BYTES) {
       throw new CertificateAttachmentSizeError('PNG attachment exceeds 24 MB. Try sending the PDF by itself.');
     }
@@ -254,6 +265,7 @@ export class WorkerRenderContext {
     this.templateImg = null;
     this.decorativeImages = [];
     this.qrLogos.clear();
+    this.releaseFonts();
     this.reusableCanvas.width = 1;
     this.reusableCanvas.height = 1;
   }

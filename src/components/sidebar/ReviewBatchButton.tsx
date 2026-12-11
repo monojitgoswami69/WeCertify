@@ -1,15 +1,16 @@
 'use client';
 
-import { useState } from 'react';
+import { useContext, useState } from 'react';
 import { Loader2, ShieldCheck } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import { selectRecipientName } from '../../lib/batch-review';
 import { singleRecipientEmail } from '../../lib/mail-preferences';
 import { BatchReviewDialog } from '../modals/BatchReviewDialog';
-import { registerReviewedBatch } from './useBatchRegistration';
+import { DraftSessionContext, registerReviewedBatch } from './useBatchRegistration';
 
 export function ReviewBatchButton() {
-  const { templateImage, csvData, isBatchRegistering, issuanceStarted } = useAppStore();
+  const session = useContext(DraftSessionContext);
+  const { templateImage, csvData, csvHeaders, nameColumn, isBatchRegistering, issuanceStarted } = useAppStore();
   const [review, setReview] = useState<{
     snapshot: ReturnType<typeof useAppStore.getState>;
     records: Parameters<typeof BatchReviewDialog>[0]['records'];
@@ -23,9 +24,10 @@ export function ReviewBatchButton() {
     const records = snapshot.csvData.flatMap((row, index) => {
       const number = csvReview.numbers[index];
       if (registeredCertIds.has(number)) return [];
-      const name = selectRecipientName(row, boxes);
+      const name = selectRecipientName(row, nameColumn);
       const email = (row[emailColumn] ?? '').trim();
       const blocked = extra.has(number) ? 'This record has more values than the CSV header. Fix the CSV and import it again.'
+        : !name ? 'The public recipient name is missing. Map a name or omit this record.'
         : email && (email.length > 320 || !singleRecipientEmail.test(email)) ? 'Fix the recipient email in the CSV or omit this record.' : undefined;
       return [{ number, row, name, email, blocked }];
     });
@@ -33,7 +35,13 @@ export function ReviewBatchButton() {
   }
 
   return <>
-    <button type="button" disabled={!templateImage || !csvData.length || isBatchRegistering} onClick={openReview}
+    {!!csvData.length && <label className="block text-xs font-semibold">Public recipient name
+      <select value={nameColumn} disabled={issuanceStarted || isBatchRegistering} onChange={e => useAppStore.setState({ nameColumn: e.target.value })} className="block w-full py-2">
+        <option value="">Choose a roster column</option>
+        {csvHeaders.map(header => <option key={header}>{header}</option>)}
+      </select>
+    </label>}
+    <button type="button" disabled={!session || !templateImage || !csvData.length || !nameColumn || isBatchRegistering} onClick={openReview}
       className="flex w-full items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50">
       {isBatchRegistering ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />}
       {isBatchRegistering ? 'Issuing certificates…' : issuanceStarted ? 'Review remaining certificates' : 'Review batch'}
@@ -42,6 +50,6 @@ export function ReviewBatchButton() {
       title={`Review batch · ${review.snapshot.eventName.trim() || 'General Event'}`}
       template={review.snapshot.templateImage} layout={review.layout} records={review.records}
       cleaning={review.snapshot.csvReview} onClose={() => setReview(null)}
-      onIssue={(selected) => registerReviewedBatch(review.snapshot, selected)} />}
+       onIssue={(selected) => registerReviewedBatch(review.snapshot, selected, session!)} />}
   </>;
 }

@@ -38,11 +38,15 @@ jobs:
       - name: Build
         run: npm run build
         env:
-          # next/font fetches font files at build time.
           NEXT_TELEMETRY_DISABLED: 1
 
       - name: Exercise the production build with disposable Postgres and Gmail fixtures
         run: npm run test:e2e:local
+      - run: npx playwright install --with-deps chromium firefox webkit
+      - run: npm run test:e2e:browser
+      - run: npm run test:e2e:browser -- firefox
+      - run: npm run test:e2e:browser -- webkit
+      - run: npm run test:restore
 
   worker:
     runs-on: ubuntu-latest
@@ -66,8 +70,16 @@ jobs:
             worker/package-lock.json
       - run: npm ci
       - run: npm --prefix worker ci
+      - run: npm --prefix worker audit --omit=dev --audit-level=high
       - run: npm --prefix worker run lint
       - run: npm --prefix worker run build
+      - run: docker build -t wecertify-worker-ci .
       - run: npm --prefix worker run test:integration
         env:
+          WORKER_TEST_DATABASE_URL: postgresql://fixture:local-worker-fixture@127.0.0.1:5432/wecertify_worker_test?sslmode=disable
+      - name: Exercise the mock-provider benchmark
+        working-directory: worker
+        run: node_modules/.bin/tsx scripts/bench-background-mail.ts
+        env:
+          BENCH_RECIPIENTS: 3
           WORKER_TEST_DATABASE_URL: postgresql://fixture:local-worker-fixture@127.0.0.1:5432/wecertify_worker_test?sslmode=disable

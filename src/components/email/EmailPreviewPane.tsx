@@ -7,22 +7,21 @@ import { useAppStore } from '../../store/useAppStore';
 import { replaceTemplateVariables, resolveFieldValue } from '../../lib/utils';
 
 export function EmailPreviewPane() {
-  const { csvData, boxes, emailColumn, emailSettings } = useAppStore();
+  const { csvData, nameColumn, emailColumn, emailSettings } = useAppStore();
   const [viewType, setViewType] = useState<'plain' | 'html'>('plain');
 
   const senderEmail = useAuthStore((state) => state.user?.email) ?? '';
 
   const previewData = csvData.length > 0 ? csvData[0] : {};
 
-  const nameField =
-    boxes.find((b) => b.field.toLowerCase().includes('name'))?.field || boxes[0]?.field || '';
-  const recipientName = resolveFieldValue(nameField, previewData) || 'John Doe';
+  const recipientName = previewData[nameColumn]?.trim() || 'Sample recipient';
   const recipientEmail = resolveFieldValue(emailColumn, previewData) || 'recipient@example.com';
 
-  const renderedSubject = replaceTemplateVariables(emailSettings.subject, previewData);
-  const renderedBodyPlain = replaceTemplateVariables(emailSettings.bodyPlain, previewData);
+  const values = { ...previewData, Name: recipientName, Email: recipientEmail };
+  const renderedSubject = replaceTemplateVariables(emailSettings.subject, values);
+  const renderedBodyPlain = replaceTemplateVariables(emailSettings.bodyPlain, values);
   const renderedBodyHtml = emailSettings.bodyHtml.trim()
-    ? replaceTemplateVariables(emailSettings.bodyHtml, previewData, { html: true })
+    ? replaceTemplateVariables(emailSettings.bodyHtml, values, { html: true })
     : '';
 
   const hasHtml = renderedBodyHtml.length > 0;

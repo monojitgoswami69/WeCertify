@@ -5,6 +5,7 @@ import { chooseMailAttachments, type MailAttachmentOption } from '../../src/lib/
 import { MAX_MAIL_ATTACHMENT_BYTES } from '../../src/lib/mail-staging.js';
 import type { WorkerLogger } from './logger.js';
 import { WorkerRenderContext } from './renderer.js';
+import { withRenderCapacity } from './render-capacity.js';
 
 export interface MailFormatMeasurement {
   option: MailAttachmentOption;
@@ -16,12 +17,34 @@ export interface MailFormatMeasurement {
   hasQr: boolean;
 }
 
-export async function measureEventMailFormat(params: {
+type MeasurementInput = {
   pool: pg.Pool;
   eventId: string;
   userId: string;
   logger: WorkerLogger;
-}): Promise<MailFormatMeasurement | null> {
+};
+
+const measurements = new Map<string, MailFormatMeasurement>();
+const inFlight = new Map<string, Promise<MailFormatMeasurement | null | undefined>>();
+
+export function measureEventMailFormat(params: MeasurementInput) {
+  const key = `${params.userId}:${params.eventId}`;
+  const cached = measurements.get(key);
+  if (cached) return Promise.resolve(cached);
+  const pending = inFlight.get(key);
+  if (pending) return pending;
+  const result = withRenderCapacity(() => measure(params)).then(report => {
+    if (report) {
+      if (measurements.size >= 128) measurements.delete(measurements.keys().next().value!);
+      measurements.set(key, report);
+    }
+    return report;
+  }).finally(() => inFlight.delete(key));
+  inFlight.set(key, result);
+  return result;
+}
+
+async function measure(params: MeasurementInput): Promise<MailFormatMeasurement | null> {
   const result = await params.pool.query<{ issued_design: IssuedEventDesign }>(
     `SELECT issued_design FROM events WHERE id = $1 AND user_id = $2`,
     [params.eventId, params.userId]
@@ -29,7 +52,7 @@ export async function measureEventMailFormat(params: {
   const design = result.rows[0]?.issued_design;
   if (!design?.imageData) return null;
 
-    const hasQr = (design.layoutConfig.qrZones?.length ?? 0) > 0;
+  const hasQr = (design.layoutConfig.qrZones?.length ?? 0) > 0;
   const renderFields: Record<string, string> = {};
   for (const box of design.layoutConfig.boxes ?? []) {
     if (box.kind === 'static' || !box.field) continue;
@@ -53,7 +76,7 @@ export async function measureEventMailFormat(params: {
       pdfBytes,
       combinedBytes: pngBytes + pdfBytes,
       limitBytes: MAX_MAIL_ATTACHMENT_BYTES,
-      exportScale: design.width > 0 ? Math.max(1, Math.round(drawn / design.width)) : 1,
+      exportScale: drawn / design.width,
       hasQr,
     };
   } finally {

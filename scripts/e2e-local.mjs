@@ -49,6 +49,13 @@ try {
 
   const env = {
     PATH: process.env.PATH,
+    HOME: process.env.HOME,
+    TMPDIR: process.env.TMPDIR,
+    USER: process.env.USER,
+    LOGNAME: process.env.LOGNAME,
+    LANG: process.env.LANG,
+    PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH,
+    AUTH_PASSWORD: randomBytes(24).toString('hex'),
     NODE_ENV: 'production',
     __NEXT_PROCESSED_ENV: 'true',
     NEXT_TELEMETRY_DISABLED: '1',
@@ -65,6 +72,10 @@ try {
   const run = (args) => spawn(process.execPath, ['--require', './scripts/e2e-fixture-fetch.cjs', ...args], {
     cwd: root, env, stdio: 'inherit',
   });
+  if (process.argv.includes('--restore')) {
+    const { verifyRestore } = await import('./e2e-restore.mjs');
+    await verifyRestore(pg, root);
+  } else {
   app = run(['node_modules/next/dist/bin/next', 'start', '--hostname', '127.0.0.1', '--port', String(port)]);
   const base = `http://127.0.0.1:${port}`;
   let ready = false;
@@ -74,9 +85,12 @@ try {
     if (!ready) await delay(100);
   }
   if (!ready) throw new Error('The test production server did not become ready. Run npm run build first.');
-  const smoke = run(['scripts/e2e-smoke.mjs', String(port)]);
+  const smoke = process.argv.includes('--browser')
+    ? run(['scripts/e2e-browser.mjs', String(port), process.argv[3] || 'chromium'])
+    : run(['scripts/e2e-smoke.mjs', String(port)]);
   const [code] = await once(smoke, 'exit');
   process.exitCode = code ?? 1;
+  }
 } finally {
   if (app && app.exitCode === null && app.signalCode === null) {
     app.kill();

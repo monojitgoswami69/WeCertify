@@ -37,7 +37,7 @@ export const CanvasToolbar: React.FC<CanvasToolbarProps> = ({
   const modKey = isMac ? '⌘' : 'Ctrl+';
 
   return (
-    <div className="absolute bottom-6 flex items-center gap-2 bg-white px-3.5 py-1.5 rounded-xl shadow-xl border border-slate-400 text-slate-800 text-xs font-medium z-30">
+    <div className="absolute inset-x-0 bottom-0 flex justify-center items-center gap-2 bg-white px-3.5 py-1.5 border-t border-stone-200 text-slate-800 text-xs font-medium z-30">
       {/* Undo / Redo */}
       <div className="flex items-center gap-1">
         <button

@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { readObjectBody } from '../../../lib/request-body';
 import { requireIssuer } from '../../../lib/issuer-auth';
 import { checkRateLimit } from '../../../lib/rate-limit';
 import { forbiddenCsrfResponse, mutationAllowed } from '../../../lib/server-auth';
@@ -47,16 +48,15 @@ export async function POST(request: Request) {
     );
   }
 
-  const body = await request.json().catch(() => null);
-  if (!body || typeof body !== 'object') {
-    return NextResponse.json({ detail: 'Invalid request body' }, { status: 400 });
-  }
+  const { body, denial: invalid } = await readObjectBody(request, 4_400_000);
+  if (invalid) return invalid;
+  if (body.certificateIds !== undefined && (!Array.isArray(body.certificateIds) || !body.certificateIds.every(id => typeof id === 'string'))) return NextResponse.json({ detail: 'Invalid certificate selection.' }, { status: 400 });
 
   try {
     const result = await enqueueMailBatch({
       user,
       eventId: typeof body.eventId === 'string' ? body.eventId.trim() : '',
-      certificateIds: body.certificateIds,
+      certificateIds: body.certificateIds as string[] | undefined,
       mailPreferences: body.mailPreferences,
       allowResend: body.allowResend === true,
     });
@@ -66,7 +66,7 @@ export async function POST(request: Request) {
     });
   } catch (error) {
     if (error instanceof MailBatchError) {
-      return NextResponse.json({ detail: error.message }, { status: error.status });
+      return NextResponse.json({ detail: error.message, batch: error.activeBatch }, { status: error.status });
     }
     log.error('mail-batches', 'Failed to enqueue mail batch', { requestId: requestIdOf(request), userId: user.userId }, error);
     return NextResponse.json({ detail: 'Could not enqueue background mail batch.' }, { status: 500 });

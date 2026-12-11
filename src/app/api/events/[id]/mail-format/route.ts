@@ -6,7 +6,7 @@ import { requireIssuer } from '../../../../../lib/issuer-auth';
 import { log, requestIdOf } from '../../../../../lib/logger';
 import { forbiddenCsrfResponse, mutationAllowed } from '../../../../../lib/server-auth';
 import { isValidCertificateId } from '../../../../../lib/verification';
-import { mailFormatCheckConfigured, requestMailFormat } from '../../../../../lib/worker-size';
+import { mailFormatCheckConfigured, requestMailFormat, WorkerBusyError } from '../../../../../lib/worker-size';
 
 export async function POST(
   request: Request,
@@ -37,6 +37,7 @@ export async function POST(
     const measured = await requestMailFormat(id, user.userId);
     return NextResponse.json(measured, { headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {
+    if (error instanceof WorkerBusyError) return NextResponse.json({ detail: error.message }, { status: 503, headers: { 'Retry-After': '5' } });
     log.error('mail-format', 'Failed to measure mail attachments', { requestId: requestIdOf(request), userId: user.userId }, error);
     return NextResponse.json({ detail: 'Could not measure this certificate.' }, { status: 502 });
   }

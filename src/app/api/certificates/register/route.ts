@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { mutationAllowed, forbiddenCsrfResponse } from '../../../../lib/server-auth';
 import { requireIssuer } from '../../../../lib/issuer-auth';
 import { env } from '../../../../lib/env';
-import { checkRateLimit } from '../../../../lib/rate-limit';
+import { checkFleetRateLimit } from '../../../../lib/rate-limit';
 import { legacyVerificationOrigin, selectVerificationOrigin } from '../../../../lib/verification-links';
 import { log, requestIdOf } from '../../../../lib/logger';
 import { boundedBody, BodyTooLarge } from '../../../../lib/bounded-body';
@@ -20,7 +20,8 @@ export async function POST(request: Request) {
   const { user, denial } = await requireIssuer(request);
   if (denial) return denial;
 
-  const rate = checkRateLimit(`register:user:${user.userId}`, REGISTER_RATE_LIMIT, 60_000);
+  const rate = await checkFleetRateLimit(`register:user:${user.userId}`, REGISTER_RATE_LIMIT, 60_000);
+  if (rate.unavailable) return NextResponse.json({detail:'Registration is temporarily unavailable.'},{status:503});
   if (!rate.allowed) {
     return NextResponse.json(
       { detail: 'Too many registration batches. Please wait a moment.' },

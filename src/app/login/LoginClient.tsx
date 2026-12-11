@@ -9,7 +9,7 @@ import { GoogleLogin, GoogleOAuthProvider } from '@react-oauth/google';
 import { useAuthStore } from '../../store/useAuthStore';
 import { signedInHome } from '../../lib/access-role';
 
-const GOOGLE_CLIENT_ID = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID || '';
+import { useGoogleClientId } from '../../components/account/GoogleClientConfig';
 
 const BG_BLUR_DATA_URL =
   'data:image/webp;base64,UklGRj4AAABXRUJQVlA4IDIAAADwAQCdASoQAAsABUB8JbACdAEO9INz+4AA/s3kXT65daMwbGYN3GJCKr7kdeX1xqgAAA==';
@@ -17,6 +17,7 @@ const CARD_BLUR_DATA_URL =
   'data:image/webp;base64,UklGRkIAAABXRUJQVlA4IDYAAADQAQCdASoQAAsABUB8JbACdAEDeeJYKADNRM3GmCvQP429cdBr4/jIbwj4aZv9Y0CG4g54AAA=';
 
 function LoginPageInner() {
+  const clientId = useGoogleClientId();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -46,7 +47,9 @@ function LoginPageInner() {
   useEffect(() => {
     if (!authLoading) {
       if (isAuthenticated) {
-        router.replace(signedInHome(user?.platformRole));
+        const next = new URLSearchParams(window.location.search).get('returnTo') ?? '';
+        const destination = /^\/(?:dashboard|editor|admin)(?:\?[^#]*)?$/.test(next) || /^\/track\/[a-f0-9-]{36}$/i.test(next) ? next : signedInHome(user?.platformRole);
+        router.replace(destination);
       } else {
         setIsCheckingSession(false);
       }
@@ -156,7 +159,7 @@ function LoginPageInner() {
               </div>
             )}
 
-            {GOOGLE_CLIENT_ID && (
+            {clientId && (
               <div className="mb-6">
                 <GoogleLogin
                   onSuccess={(credentialResponse) => {
@@ -264,9 +267,10 @@ function LoginPageInner() {
 }
 
 export default function LoginPage() {
-  if (!GOOGLE_CLIENT_ID) return <LoginPageInner />;
+  const clientId = useGoogleClientId();
+  if (!clientId) return <LoginPageInner />;
   return (
-    <GoogleOAuthProvider clientId={GOOGLE_CLIENT_ID}>
+    <GoogleOAuthProvider clientId={clientId}>
       <LoginPageInner />
     </GoogleOAuthProvider>
   );

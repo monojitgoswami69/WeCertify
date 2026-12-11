@@ -58,12 +58,11 @@ export async function sendPlatformMail(to: string, subject: string, text: string
       signal: AbortSignal.timeout(8_000),
     });
     if (!response.ok) {
-      const detail = await response.text().catch(() => '');
+      await response.body?.cancel().catch(() => {});
       console.warn(JSON.stringify({
         tag: 'platform-mail',
         message: 'Mailtrap rejected a notice',
         status: response.status,
-        detail: detail.slice(0, 300),
       }));
       return false;
     }

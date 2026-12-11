@@ -1,4 +1,5 @@
 'use client';
+import { dialogFocus } from '../ui/dialog-focus';
 
 import { useState, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
@@ -25,6 +26,8 @@ interface TemplateSummary {
   name: string;
   width: number | null;
   height: number | null;
+  boxCount: number;
+  qrCount: number;
   layoutConfig: {
     boxes?: TextBox[];
     qrZones?: QrZone[];
@@ -69,7 +72,7 @@ export function TemplateLibraryModal({ isOpen, onClose, onLoaded }: TemplateLibr
     setError(null);
 
     try {
-      const res = await apiFetch('/api/templates');
+      const res = await apiFetch('/api/templates?summary=1');
 
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
@@ -163,21 +166,7 @@ export function TemplateLibraryModal({ isOpen, onClose, onLoaded }: TemplateLibr
     setDuplicatingId(templateId);
     setError(null);
     try {
-      const res = await apiFetch(`/api/templates/${templateId}`);
-      if (!res.ok) throw new Error('Failed to load template for copying');
-      const { template } = await res.json();
-      const saveRes = await apiFetch('/api/templates', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: `${template.name} (copy)`.slice(0, 200),
-          imageData: template.imageData,
-          imageHash: template.imageHash,
-          width: template.width,
-          height: template.height,
-          layoutConfig: template.layoutConfig,
-        }),
-      });
+      const saveRes = await apiFetch(`/api/templates/${templateId}`, { method: 'POST' });
       if (!saveRes.ok) {
         const data = await saveRes.json().catch(() => ({}));
         throw new Error(data.detail || 'Failed to save the copy');
@@ -263,6 +252,7 @@ export function TemplateLibraryModal({ isOpen, onClose, onLoaded }: TemplateLibr
       className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-900/40 animate-in fade-in duration-150"
       onClick={onClose}
       role="dialog"
+      ref={dialogFocus}
       aria-modal="true"
       aria-labelledby="template-library-title"
     >
@@ -340,8 +330,7 @@ export function TemplateLibraryModal({ isOpen, onClose, onLoaded }: TemplateLibr
             </div>
           ) : (
             filteredTemplates.map((t) => {
-              const boxCount = t.layoutConfig?.boxes?.length || 0;
-              const qrCount = t.layoutConfig?.qrZones?.length || 0;
+              const { boxCount, qrCount } = t;
               const isCurrentLoading = loadingId === t.id;
               const isDeleting = deletingId === t.id;
 

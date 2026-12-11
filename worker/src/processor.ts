@@ -3,11 +3,13 @@ import { sanitizeAttachmentBaseName, type MailAttachment } from '../../src/lib/g
 import { canClaimMail } from '../../src/lib/mail-delivery.js';
 import { MAX_MAIL_ATTACHMENT_BYTES } from '../../src/lib/mail-staging.js';
 import { replaceTemplateVariables } from '../../src/lib/utils.js';
+import { mergeMailSubject } from '../../src/lib/mail-preferences.js';
 import type { WorkerDb } from './db.js';
-import type { WorkerEnv } from './env.js';
+import { benchmarkSizeOverride, type WorkerEnv } from './env.js';
 import { currentRssMb, type WorkerLogger } from './logger.js';
 import { MailSizeError, stageGmailMessage } from './mail-file.js';
-import { gmailTokenEndpoints, refreshOfflineAccess } from '../../src/lib/gmail-offline.js';
+import { refreshOfflineAccess } from '../../src/lib/gmail-offline.js';
+import { encryptHandoffSecret } from '../../src/lib/worker-handoff.js';
 import { InMemoryBatchToken } from './oauth.js';
 import {
   claimNextBatchItem,
@@ -26,9 +28,7 @@ import {
 } from './queue.js';
 import { CertificateAttachmentSizeError, WorkerRenderContext } from './renderer.js';
 import { WorkerFontUnavailableError } from './fonts.js';
-import { sendBatchStartedNotice, sendQueuedGrantExpiredNotice } from '../../src/lib/platform-notice-queue.js';
-import { DEFAULT_MAILS_PER_MINUTE } from '../../src/lib/mail-limits.js';
-import { noticeStoreFromPool } from './notice-store.js';
+import { withRenderCapacity } from './render-capacity.js';
 
 const MAX_GMAIL_THROTTLE_BACKOFF_SEC = 60;
 const INLINE_RETRY_WINDOW_SECONDS = 45;
@@ -70,19 +70,17 @@ export async function processSingleQueuedBatch(params: {
   await recoverAbandonedWork(pool, logger);
   if (shutdownSignal.aborted) return false;
 
-  const claimed = await claimNextQueuedBatch({
-    pool,
-    db,
-    workerId: env.resolvedWorkerId,
-    leaseSeconds: env.WORKER_LEASE_SECONDS,
-    handoffKey: env.WECERTIFY_WORKER_API_KEY,
-    logger,
-  });
+  return await withRenderCapacity(async () => {
+    const claimed = await claimNextQueuedBatch({
+      pool, db, workerId: env.resolvedWorkerId, leaseSeconds: env.WORKER_LEASE_SECONDS,
+      handoffKey: env.WECERTIFY_HANDOFF_KEY ?? env.WECERTIFY_WORKER_API_KEY,
+      previousKey: env.WECERTIFY_PREVIOUS_HANDOFF_KEY, logger,
+    });
 
-  if (!claimed) return false;
-
-  await runClaimedBatch({ pool, db, env, logger, claimed, shutdownSignal, fetchFn });
-  return true;
+    if (!claimed) return false;
+    await runClaimedBatch({ pool, db, env, logger, claimed, shutdownSignal, fetchFn });
+    return true;
+  }) ?? false;
 }
 
 async function runClaimedBatch(params: {
@@ -105,30 +103,17 @@ async function runClaimedBatch(params: {
     totalItems: batch.totalItems,
   });
 
-  const refreshToken = oauth.refreshToken;
+  let refreshToken = oauth.refreshToken;
   oauth.refreshToken = '';
   const endpoints = {
-    ...gmailTokenEndpoints(),
     clientId: env.resolvedGoogleClientId,
     clientSecret: env.GOOGLE_CLIENT_SECRET,
     tokenUrl: env.WORKER_OAUTH_TOKEN_URL,
     userinfoUrl: env.WORKER_OAUTH_USERINFO_URL,
   };
-  const authOutcome = await refreshOfflineAccess({
-    ...endpoints,
-    refreshToken,
-    fetchImpl: fetchFn,
-  });
-
-  if (!authOutcome.ok) {
-    logger.warn('Gmail refresh was rejected', { batchId: batch.id });
-    await finalizeBatchOutcome(db, batch.id, leaseToken, { pauseReason: authOutcome.message }, noticeStoreFromPool(pool));
-    await sendQueuedGrantExpiredNotice(batch.senderEmail, batch.id, noticeStoreFromPool(pool), env.NEXT_PUBLIC_APP_URL).catch(() => {});
-    return;
-  }
-
-  let token = new InMemoryBatchToken(authOutcome.accessToken, Date.now() + authOutcome.expiresInSec * 1000);
-  const accessExpiresAt = new Date(Date.now() + authOutcome.expiresInSec * 1000);
+  let token = new InMemoryBatchToken('', 0);
+  let renewing: Promise<boolean> | undefined;
+  let retryAt: Date | undefined;
 
   let renderer: WorkerRenderContext | null = null;
   let batchCancelled = false;
@@ -137,16 +122,27 @@ async function runClaimedBatch(params: {
   let globalCooldownUntil = 0;
 
   const stopClaims = new AbortController();
-  const ensureFreshToken = async (): Promise<boolean> => {
-    if (token.isValid()) return true;
+  const renewToken = async (): Promise<boolean> => {
     const renewed = await refreshOfflineAccess({ ...endpoints, refreshToken, fetchImpl: fetchFn });
     if (!renewed.ok) {
       pauseAuthReason = renewed.message;
+      if (renewed.temporary) retryAt = new Date(Date.now() + Math.min(300, 15 * 2 ** Math.min(5, batch.attemptCount)) * 1000);
       stopClaims.abort();
       return false;
     }
-    token = new InMemoryBatchToken(renewed.accessToken, Date.now() + renewed.expiresInSec * 1000);
+    const expiry = new Date(Date.now() + renewed.expiresInSec * 1000);
+    const rotation = renewed.refreshToken === refreshToken ? undefined : { id: oauth.handoffId, ciphertext: encryptHandoffSecret(renewed.refreshToken,
+      { handoffId: oauth.handoffId, userId: batch.userId, batchId: batch.id, kind: 'refresh' }, env.WECERTIFY_HANDOFF_KEY ?? env.WECERTIFY_WORKER_API_KEY) };
+    if (!await recordBatchAuthorized(db, batch.id, leaseToken, expiry, rotation)) { stopClaims.abort(); return false; }
+    refreshToken = renewed.refreshToken;
+    token = new InMemoryBatchToken(renewed.accessToken, expiry.getTime());
     return true;
+  };
+  const ensureFreshToken = async () => {
+    if (Date.now() >= oauth.expiresAt.getTime()) { pauseAuthReason = 'Gmail authorization expired. Re-authorize to resume.'; stopClaims.abort(); return false; }
+    if (token.isValid()) return true;
+    renewing ??= renewToken().finally(() => { renewing = undefined; });
+    return renewing;
   };
   const abortOnShutdown = () => stopClaims.abort();
   shutdownSignal.addEventListener('abort', abortOnShutdown, { once: true });
@@ -172,17 +168,13 @@ async function runClaimedBatch(params: {
   }, env.WORKER_HEARTBEAT_SECONDS * 1000);
 
   try {
-    if (!await recordBatchAuthorized(db, batch.id, leaseToken, accessExpiresAt)) {
-      await finalizeBatchOutcome(db, batch.id, leaseToken, {}, noticeStoreFromPool(pool));
+    if (!await ensureFreshToken()) {
+      await finalizeBatchOutcome(db, batch.id, leaseToken, { retryAt, pauseReason: pauseAuthReason ?? undefined });
       return;
     }
     if (shutdownSignal.aborted) {
-      await finalizeBatchOutcome(db, batch.id, leaseToken, { pauseReason: 'Worker stopped during shutdown. Re-authorize to resume.' }, noticeStoreFromPool(pool));
+      await finalizeBatchOutcome(db, batch.id, leaseToken, { pauseReason: 'Worker stopped during shutdown. Re-authorize to resume.' });
       return;
-    }
-    if (batch.attemptCount === 1) {
-      const finishesAt = new Date(Date.now() + Math.ceil(batch.totalItems / DEFAULT_MAILS_PER_MINUTE * 60_000));
-      await sendBatchStartedNotice(batch.senderEmail, finishesAt, batch.totalItems, batch.id, noticeStoreFromPool(pool), env.NEXT_PUBLIC_APP_URL);
     }
     renderer = await WorkerRenderContext.create(design, logger, fetchFn);
     peakRssMb = Math.max(peakRssMb, currentRssMb());
@@ -228,7 +220,6 @@ async function runClaimedBatch(params: {
             stopClaims.abort();
             return;
           }
-          if (Date.now() + nextDelay >= token.expiresAtMs - 20_000) return;
           await sleep(Math.min(nextDelay + 150, 5_000), stopClaims.signal);
           continue;
         }
@@ -298,7 +289,7 @@ async function runClaimedBatch(params: {
             await markItemTerminal(db, item.id, leaseToken, 'failed', 'empty_attachments', 'No certificate attachments generated.');
             continue;
           }
-          if (process.env.WORKER_BENCH_IGNORE_SIZE_LIMIT !== '1' && attachments.reduce((bytes, attachment) => bytes + attachment.content.byteLength, 0) > MAX_MAIL_ATTACHMENT_BYTES) {
+          if (!benchmarkSizeOverride() && attachments.reduce((bytes, attachment) => bytes + attachment.content.byteLength, 0) > MAX_MAIL_ATTACHMENT_BYTES) {
             await markItemTerminal(db, item.id, leaseToken, 'failed', 'gmail_size_limit',
               'Attachments exceed 24 MB. Try sending the PDF by itself.');
             continue;
@@ -308,16 +299,16 @@ async function runClaimedBatch(params: {
             ? (certificate.rowData as Record<string, string>)
             : {};
           const values: Record<string, string> = {
+            ...rowMap,
+            ...certificate.renderFields,
             Name: certificate.recipientName,
             Email: email,
-            ...certificate.renderFields,
-            ...rowMap,
           };
 
-          const emailSubject = replaceTemplateVariables(prefs.subject, values).replace(/[\r\n]+/g, ' ').slice(0, 998);
-          const emailBodyPlain = replaceTemplateVariables(prefs.bodyPlain, values);
+          const emailSubject = mergeMailSubject(prefs.subject, values);
+          const emailBodyPlain = replaceTemplateVariables(prefs.bodyPlain, values, { required: true });
           const emailBodyHtml = prefs.bodyHtml.trim()
-            ? replaceTemplateVariables(prefs.bodyHtml, values, { html: true })
+            ? replaceTemplateVariables(prefs.bodyHtml, values, { html: true, required: true })
             : '';
 
           message = await stageGmailMessage({
@@ -340,6 +331,12 @@ async function runClaimedBatch(params: {
               return;
             }
             const delaySec = Math.max(1, slot.retryAfter);
+            if (delaySec > 10) {
+              retryAt = new Date(Date.now() + delaySec * 1000);
+              stopClaims.abort();
+              await requeueItem(db, item.id, leaseToken);
+              return;
+            }
             globalCooldownUntil = Math.max(globalCooldownUntil, Date.now() + delaySec * 1000);
             if (stopClaims.signal.aborted || shutdownSignal.aborted) {
               await requeueItem(db, item.id, leaseToken, 0, 'quota_paused', 'Paused for per-sender quota.');
@@ -538,8 +535,9 @@ async function runClaimedBatch(params: {
     await finalizeBatchOutcome(db, batch.id, leaseToken, {
       pauseReason: pauseAuthReason ?? undefined,
       rateLimitPause,
+      retryAt,
       peakMemoryMb: peakRssMb,
-    }, noticeStoreFromPool(pool));
+    });
     logger.info('Worker released the batch token', {
       batchId: batch.id,
       durationMs: Date.now() - batchStartMs,
@@ -553,7 +551,7 @@ async function runClaimedBatch(params: {
     if (!renderer) {
       const failureReason = error instanceof WorkerFontUnavailableError
         ? error.message : 'Batch stopped while loading the certificate design.';
-      await finalizeBatchOutcome(db, batch.id, leaseToken, { failureReason }, noticeStoreFromPool(pool)).catch(() => {});
+      await finalizeBatchOutcome(db, batch.id, leaseToken, { failureReason }).catch(() => {});
     }
   } finally {
     clearInterval(heartbeat);

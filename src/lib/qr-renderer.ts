@@ -383,7 +383,7 @@ function renderStyledQrVectors(
 ): void {
   const qr = getCachedQrMatrix(text, hasLogo ? 'H' : 'M');
   const moduleCount = qr.modules.size;
-  const moduleSize = size / moduleCount;
+  const moduleSize = size / (moduleCount + (style?.quietZone ? 8 : 0));
 
   const bodyShape: QrBodyShape = style?.bodyShape || 'smooth';
   const eyeFrameShape: QrEyeFrameShape = style?.eyeFrameShape || 'rounded';
@@ -400,6 +400,12 @@ function renderStyledQrVectors(
   if (bgColor) {
     ctx.fillStyle = bgColor;
     ctx.fillRect(x, y, size, size);
+  }
+
+  if (style?.quietZone) {
+    x += 4 * moduleSize;
+    y += 4 * moduleSize;
+    size -= 8 * moduleSize;
   }
 
   let logoStartMod = -1;
@@ -628,6 +634,7 @@ export function drawStyledQr(
     const spriteKey = [
       text,
       rasterSize,
+      style?.quietZone ? 'quiet' : 'legacy',
       style?.bodyShape || 'smooth',
       style?.eyeFrameShape || 'rounded',
       style?.eyeDotShape || 'rounded',

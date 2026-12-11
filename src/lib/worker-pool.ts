@@ -143,6 +143,7 @@ export class CertificateWorkerPool {
               buffer: f.buffer.slice(0),
               weight: f.weight,
               style: f.style,
+              unicodeRange: f.unicodeRange,
             }))
           : undefined;
         const transferables = clonedFonts ? clonedFonts.map((f) => f.buffer) : [];

@@ -13,6 +13,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = join(__dirname, '..');
 const ISOLATED = Boolean(process.env.WECERTIFY_FIXTURE_SQL_URL) &&
   process.env.DATABASE_URL?.includes('@wecertify-fixture.example.test/');
+if (!ISOLATED && !process.argv.includes('--disposable-target')) throw new Error('Use npm run test:e2e:local or explicitly select a disposable target with --disposable-target.');
 if (!ISOLATED) try {
   const env = readFileSync(join(root, '.env'), 'utf8');
   for (const line of env.split('\n')) {
@@ -198,6 +199,7 @@ try {
   });
   check('renamed person gets their own certificate (200)', r4.status === 200, `status=${r4.status}`);
   check('rename does not hijack the original id', r4.data.ids?.[0] === r1.data.ids[0]);
+  check('omitting previously printed values reports a conflict', r4.data.outcomes?.[0].status === 'conflict');
   check('rename produces a NEW id', r4.data.ids?.[1] !== r1.data.ids[0]);
 
   // 5. Alice's original certificate still verifies under her name
@@ -259,8 +261,8 @@ try {
     batches[0]?.row_count === 3 && batches[0]?.inserted_count === 3,
     `first=${JSON.stringify(batches[0])}`);
   const renameBatch = batches.find((b) => b.row_count === 2);
-  check('rename batch audit matches (2 rows, 1 inserted, 1 reused)',
-    renameBatch?.inserted_count === 1 && renameBatch?.reused_count === 1,
+  check('rename batch audit counts the new row and excludes the conflicting row from reuse',
+    renameBatch?.inserted_count === 1 && renameBatch?.reused_count === 0,
     `rename=${JSON.stringify(renameBatch)}`);
 
   // 7c. The public artifact reads only immutable issued data.
@@ -304,8 +306,8 @@ try {
   const saveTemplate = (imageData, layoutConfig) => fetch(templatePath, {
     method: 'POST', headers: cookieAuth, body: JSON.stringify({ name: EVENT, imageData, layoutConfig }),
   });
-  const priorTemplate = await saveTemplate(TINY_PNG, { boxes: [{ field: 'Name' }] });
-  const latestTemplate = await saveTemplate(alternateImage, { boxes: [{ field: 'Name' }, { field: 'Private' }] });
+  const priorTemplate = await saveTemplate(TINY_PNG, { boxes: DESIGN.layoutConfig.boxes });
+  const latestTemplate = await saveTemplate(alternateImage, { boxes: [...DESIGN.layoutConfig.boxes, { ...DESIGN.layoutConfig.boxes[0], id: 'b2', field: 'Private' }] });
   const savedTemplate = await (await fetch(`${templatePath}/${saved.id}`, { headers: cookieAuth })).json();
   check('cookie template saves replace changed artwork', priorTemplate.status === 200
     && latestTemplate.status === 200 && savedTemplate.template?.imageData === alternateImage);
@@ -384,7 +386,7 @@ try {
   const legacyPath = `${BASE}/api/events/${legacyId}/design`;
   const legacy = await (await fetch(legacyPath, { headers: cookieAuth })).json();
   const confirmedLegacy = await fetch(legacyPath, {
-    method: 'POST', headers: cookieAuth, body: JSON.stringify({ revision: legacy.revision }),
+    method: 'POST', headers: { ...cookieAuth, Origin: newOrigin }, body: JSON.stringify({ revision: legacy.revision }),
   });
   const lockedLegacy = await (await fetch(`${BASE}/api/verify/${legacyCertId}/asset`, {
     headers: { Origin: newOrigin },
@@ -404,6 +406,13 @@ try {
   const restoredLayout = await restored.json();
   check('template saves write version history and restore the selected layout',
     versions?.length === 2 && restored.status === 200 && restoredLayout.template?.layoutConfig?.boxes?.length === 1);
+  const duplicateTemplate = () => fetch(`${templatePath}/${saved.id}`, { method: 'POST', headers: cookieAuth });
+  const copies = await Promise.all([duplicateTemplate(), duplicateTemplate()]);
+  const copyRows = await Promise.all(copies.map(response => response.json()));
+  check('concurrent template copies have distinct names, IDs and their own initial versions',
+    copies.every(response => response.status === 201) && copyRows[0].template.id !== copyRows[1].template.id &&
+    copyRows[0].template.name !== copyRows[1].template.name &&
+    (await sql`select count(*)::int as n from template_versions where template_id in (${copyRows[0].template.id},${copyRows[1].template.id})`)[0].n === 2);
 
   const draftPath = `${BASE}/api/workspace-draft`;
   const draftState = {
@@ -421,8 +430,15 @@ try {
   const largeDraft = await writeDraft({ ...draftState, csvRows: [{ Name: 'é'.repeat(1_400_000) }] });
   const { draft } = await (await fetch(draftPath, { headers: cookieAuth })).json();
   check('draft retains every row after a stale write and an oversized UTF-8 upload',
-    draftWrite.status === 200 && staleDraft.status === 200 && largeDraft.status === 413
+    draftWrite.status === 200 && staleDraft.status === 409 && largeDraft.status === 413
     && draft?.state?.csvRows?.length === 2001);
+  const beforeDiscard = (await draftWrite.json()).revision;
+  const discard = await fetch(draftPath, { method: 'DELETE', headers: { ...cookieAuth, 'If-Match': beforeDiscard } });
+  const delayedSave = await writeDraft(draftState, { ...cookieAuth, 'If-Match': beforeDiscard });
+  check('a delayed save cannot resurrect a discarded draft', discard.ok && delayedSave.status === 409 &&
+    (await (await fetch(draftPath, { headers: cookieAuth })).json()).draft === null);
+  const wrongOwner = await writeDraft(draftState, { ...cookieAuth, 'X-Certify-Account': randomUUID() });
+  check('a stale tab cannot save under another signed-in account', wrongOwner.status === 409);
 
   // Revoke Alice's certificate, then the asset must stop resolving.
   const rv = await fetch(`${BASE}/api/certificates/${r1.data.ids[0]}/revoke`, {
@@ -571,6 +587,16 @@ try {
   check('scan counting off → no verificationCount field',
     vOff.verificationCount === undefined && ownerOff.verificationCount === undefined,
     `field=${JSON.stringify(vOff.verificationCount)}/${JSON.stringify(ownerOff.verificationCount)}`);
+
+  const setVisibility = hidden => fetch(`${BASE}/api/certificates/${bobId}/visibility`, {
+    method:'PATCH', headers:cookieAuth, body:JSON.stringify({hidden}),
+  });
+  const withheld = await setVisibility(true);
+  const privateView = await (await fetch(`${BASE}/api/verify/${bobId}`)).json();
+  check('withholding public details preserves the existing valid link and hides its file',
+    withheld.ok && privateView.status==='valid' && privateView.recipientName==='Name withheld by issuer' && (await fetch(`${BASE}/api/verify/${bobId}/asset`)).status===404);
+  check('the issuer can restore public display without reissuing', (await setVisibility(false)).ok &&
+    (await (await fetch(`${BASE}/api/verify/${bobId}`)).json()).recipientName==='Bob Jones');
 
   // 7e. Admin console: regular users are forbidden; elevated accounts can
   //     read aggregate analytics and manage the allowlist.

@@ -1,6 +1,13 @@
 import type { EmailSettings } from '../types';
+import { replaceTemplateVariables } from './utils';
 
 export const singleRecipientEmail = /^[^\s@,;<>"\x00-\x1f]+@[^\s@,;<>"\x00-\x1f]+\.[^\s@,;<>"\x00-\x1f]+$/;
+
+export function mergeMailSubject(subject: string, values: Record<string, string>) {
+  const expanded = replaceTemplateVariables(subject, values, { required: true }).replace(/[\r\n]+/g, ' ');
+  if (expanded.length > 998) throw new Error('The personalized email subject exceeds 998 characters. Shorten the subject or its roster value.');
+  return expanded;
+}
 
 export function issuedMailFormats(preferences?: EmailSettings | null) {
   const attachPng = Boolean(preferences?.attachPng);

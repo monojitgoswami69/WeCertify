@@ -2,15 +2,15 @@
  * Server-side environment contract.
  *
  * Single source of truth for every configuration value the server reads.
- * Values are parsed lazily (never at import time — `next build` must work
- * without secrets) and validated once; a bad or missing variable produces one
- * clear, aggregated error instead of a mystery 500 three layers deep.
+ * Each value is validated when its feature reads it. Blank optional settings
+ * are treated as absent and unrelated configuration cannot break public reads.
  *
  * Server-only. Client code keeps reading process.env.NEXT_PUBLIC_* directly
  * (those are inlined at build time and must not pull this module into the
  * browser bundle).
  */
 import { z } from 'zod';
+import { serviceOrigin } from './env-values';
 
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -24,6 +24,8 @@ const envSchema = z.object({
   // Google OAuth
   GOOGLE_CLIENT_ID: z.string().optional(),
   GOOGLE_CLIENT_SECRET: z.string().optional(),
+  WORKER_OAUTH_TOKEN_URL: z.url().optional(),
+  WORKER_OAUTH_USERINFO_URL: z.url().optional(),
   GMAIL_TOKEN_ENCRYPTION_KEY: z.string().optional(),
   NEXT_PUBLIC_GOOGLE_CLIENT_ID: z.string().optional(),
 
@@ -33,13 +35,15 @@ const envSchema = z.object({
   // Branding
   ISSUED_BY: z.string().optional(),
   NEXT_PUBLIC_ISSUED_BY: z.string().optional(),
-  NEXT_PUBLIC_APP_URL: z.string().url().default('http://localhost:3000'),
+  NEXT_PUBLIC_APP_URL: serviceOrigin.default(process.env.NODE_ENV === 'production' ? 'https://wecertify.tech' : 'http://localhost:3000'),
   VERIFY_MAINTENANCE: z.enum(['true', 'false']).default('false').transform((value) => value === 'true'),
 
   // Cloudflare R2 object storage (optional; falls back to inline Postgres data URLs <= 3 MB when unset)
   R2_ACCOUNT_ID: z.string().min(1).optional(),
   R2_BUCKET: z.string().min(1).optional(),
   R2_PUBLIC_BASE_URL: z.string().url().optional(),
+  R2_PREVIOUS_PUBLIC_BASE_URL: z.url().optional(),
+  R2_PRIVATE_READS: z.enum(['true','false']).default('false').transform(v => v === 'true'),
   R2_ACCESS_KEY_ID: z.string().min(1).optional(),
   R2_SECRET_ACCESS_KEY: z.string().min(1).optional(),
 
@@ -47,49 +51,45 @@ const envSchema = z.object({
   ENABLE_BACKGROUND_MAIL_WORKER: z.enum(['true', 'false']).default('false').transform((value) => value === 'true'),
   WECERTIFY_WORKER_API_KEY: z.string().optional(),
   // Origin of the worker listener, with no path. Unset skips calls to the worker.
-  WORKER_URL: z.string().url().optional(),
+  WORKER_URL: serviceOrigin.optional(),
+  WORKER_PUBLIC_URL: serviceOrigin.optional(),
+  WECERTIFY_HANDOFF_KEY: z.string().regex(/^[\da-f]{64}$/i).optional(),
+  WECERTIFY_PREVIOUS_HANDOFF_KEY: z.string().regex(/^[\da-f]{64}$/i).optional(),
 });
 
 export type Env = z.infer<typeof envSchema>;
 
-/**
- * Parses on every access (uncached): the object is tiny so validation costs
- * microseconds, and it keeps the values live for tests that stub
- * process.env between cases.
- */
-function getEnv(): Env {
-  const result = envSchema.safeParse(process.env);
-  if (!result.success) {
-    const issues = result.error.issues
-      .map((issue) => `  ${issue.path.join('.') || '(root)'}: ${issue.message}`)
-      .join('\n');
-    throw new Error(`Invalid environment configuration:\n${issues}\nFix these variables in .env (see .env.example) and restart.`);
-  }
-  return result.data;
-}
+const values = new Map<string, { raw: string | undefined; value: unknown }>();
 
 /**
  * Validated environment. Throws a descriptive error on first access when the
  * configuration is invalid — routes surface this as a 500 with the reason.
  */
 export const env: Env = new Proxy({} as Env, {
-  get(_target, prop: string) {
-    return (getEnv() as unknown as Record<string, unknown>)[prop];
+  get(_target, key: keyof Env) {
+    if (!Object.hasOwn(envSchema.shape, key)) return undefined;
+    const raw = process.env[key];
+    const cached = values.get(key);
+    if (cached && cached.raw === raw) return cached.value;
+    const parsed = envSchema.shape[key].safeParse(raw?.trim() ? raw : undefined);
+    if (!parsed.success) throw new Error(`Invalid configuration for ${key}. Check the environment example.`);
+    values.set(key, { raw, value: parsed.data });
+    return parsed.data;
   },
 });
 
 export function isProduction(): boolean {
-  return getEnv().NODE_ENV === 'production';
+  return env.NODE_ENV === 'production';
 }
 
 export function isDevelopment(): boolean {
-  return getEnv().NODE_ENV === 'development';
+  return env.NODE_ENV === 'development';
 }
 
 /** The Google OAuth client id, accepting either the public or server-only name. */
 export function googleClientId(): string {
-  const e = getEnv();
-  return e.NEXT_PUBLIC_GOOGLE_CLIENT_ID || e.GOOGLE_CLIENT_ID || '';
+  if (env.GOOGLE_CLIENT_ID && env.NEXT_PUBLIC_GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_ID !== env.NEXT_PUBLIC_GOOGLE_CLIENT_ID) throw new Error('Google client IDs must match.');
+  return env.GOOGLE_CLIENT_ID || env.NEXT_PUBLIC_GOOGLE_CLIENT_ID || '';
 }
 
 /**
@@ -99,12 +99,11 @@ export function googleClientId(): string {
  */
 export function assertProductionConfig(): void {
   if (!isProduction()) return;
-  const e = getEnv();
   const problems: string[] = [];
-  if (!e.JWT_SECRET || e.JWT_SECRET.length < 32) {
+  if (!env.JWT_SECRET || env.JWT_SECRET.length < 32) {
     problems.push('JWT_SECRET must be set to at least 32 characters in production');
   }
-  if (!e.DATABASE_URL) problems.push('DATABASE_URL must be set in production');
+  if (!env.DATABASE_URL) problems.push('DATABASE_URL must be set in production');
   if (problems.length > 0) {
     throw new Error(`Refusing to run with an insecure production configuration:\n  ${problems.join('\n  ')}`);
   }

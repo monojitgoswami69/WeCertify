@@ -3,6 +3,7 @@ import { eq } from 'drizzle-orm';
 import { db } from '../../../../../lib/db';
 import { events } from '../../../../../db/schema';
 import { env } from '../../../../../lib/env';
+import { servePrivateArtwork } from '../../../../../lib/r2-storage';
 import { parseImageDataUrl } from '../../../../../lib/image-validation';
 import { getCachedLockedDesign, setCachedLockedDesign } from '../../../../../lib/locked-design-cache';
 import { log, requestIdOf } from '../../../../../lib/logger';
@@ -86,6 +87,7 @@ export async function GET(
       return NextResponse.json({ status: 'not_found' }, { status: 404, headers: { 'Cache-Control': 'no-store' } });
     }
 
+    if (selectedDataUrl.startsWith('https://')) return servePrivateArtwork(selectedDataUrl);
     const parsed = parseImageDataUrl(selectedDataUrl);
     if (!parsed) {
       return NextResponse.json({ status: 'not_found' }, { status: 404, headers: { 'Cache-Control': 'no-store' } });

@@ -1,4 +1,6 @@
 import { NextResponse } from 'next/server';
+import { readObjectBody } from '../../../lib/request-body';
+import { matchesImageDimensions } from '../../../lib/image-validation';
 import { mutationAllowed, forbiddenCsrfResponse } from '../../../lib/server-auth';
 import { and, desc, eq, sql } from 'drizzle-orm';
 import { createHash } from 'crypto';
@@ -40,7 +42,10 @@ export async function GET(request: Request) {
         imageHash: templates.imageHash,
         width: templates.width,
         height: templates.height,
-        layoutConfig: templates.layoutConfig,
+        ...(new URL(request.url).searchParams.has('summary') ? {
+          boxCount: sql<number>`jsonb_array_length(coalesce(${templates.layoutConfig}->'boxes','[]'))`,
+          qrCount: sql<number>`jsonb_array_length(coalesce(${templates.layoutConfig}->'qrZones','[]'))`,
+        } : { layoutConfig: templates.layoutConfig }),
         createdAt: templates.createdAt,
         updatedAt: templates.updatedAt,
       })
@@ -79,7 +84,8 @@ export async function POST(request: Request) {
   }
 
   try {
-    const body = await request.json();
+    const { body, denial: invalid } = await readObjectBody(request, 4_500_000);
+    if (invalid) return invalid;
     const { name, imageData, width, height, layoutConfig } = body;
 
     if (!name || typeof name !== 'string' || !name.trim() || name.trim().length > 200) {
@@ -110,7 +116,7 @@ export async function POST(request: Request) {
       // Data-URL shape, decoded magic bytes, byte budget, and pixel budget must all check out,
       // so a mislabeled, oversized, or OOM payload never reaches the templates table.
       const parsedImage = parseImageDataUrl(imageData);
-      if (!parsedImage) {
+      if (!parsedImage?.dimensions) {
         return NextResponse.json(
           { detail: 'Valid template image data (PNG, JPEG or WebP within dimension bounds) is required' },
           { status: 400 }
@@ -123,12 +129,8 @@ export async function POST(request: Request) {
         );
       }
 
-      if (parsedImage.dimensions && declaredWidth !== null && declaredHeight !== null) {
-        const exactMatch = parsedImage.dimensions.width === declaredWidth && parsedImage.dimensions.height === declaredHeight;
-        const exifSwappedMatch = parsedImage.dimensions.width === declaredHeight && parsedImage.dimensions.height === declaredWidth;
-        if (!exactMatch && !exifSwappedMatch) {
-          return NextResponse.json({ detail: 'Template dimensions do not match the uploaded image' }, { status: 400 });
-        }
+      if (declaredWidth !== null && declaredHeight !== null && !matchesImageDimensions(parsedImage.dimensions, declaredWidth, declaredHeight)) {
+        return NextResponse.json({ detail: 'Template dimensions do not match the uploaded image' }, { status: 400 });
       }
 
       effectiveWidth = declaredWidth ?? parsedImage.dimensions?.width ?? null;
@@ -137,7 +139,7 @@ export async function POST(request: Request) {
     } else if (declaredWidth === null || declaredHeight === null) {
       return NextResponse.json({ detail: 'Template width and height are required' }, { status: 400 });
     } else {
-      const hash = await verifyR2Artwork(imageData, user.userId, 'full', declaredWidth, declaredHeight);
+      const hash = await verifyR2Artwork(imageData as string, user.userId, 'full', declaredWidth, declaredHeight);
       if (!hash) return NextResponse.json({ detail: 'Uploaded artwork is missing, invalid, or does not belong to your account.' }, { status: 400 });
       serverImageHash = hash;
     }
@@ -157,7 +159,7 @@ export async function POST(request: Request) {
       .values({
         userId: user.userId,
         name: name.trim(),
-        imageData,
+        imageData: imageData as string,
         imageHash: serverImageHash,
         width: effectiveWidth,
         height: effectiveHeight,

@@ -48,9 +48,9 @@ describe('sendEmailV2', () => {
     vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(deadline.signal);
     const fetch = vi.fn<typeof globalThis.fetch>()
       .mockImplementationOnce(async (_path, init) => {
-        expect(init?.signal).toBe(deadline.signal);
         deadline.abort(new DOMException('Timed out', 'TimeoutError'));
-        throw deadline.signal.reason;
+        expect(init?.signal?.aborted).toBe(true);
+        throw init?.signal?.reason;
       })
       .mockResolvedValueOnce(new Response(null, { status: 401 }));
     vi.stubGlobal('fetch', fetch);

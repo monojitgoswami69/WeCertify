@@ -7,10 +7,11 @@
 
 import type { TextBox, CsvRow, ImageElement } from '../types';
 import { getFontFamilyCSS } from './font-loader';
+import { fontRenderFamily } from './font-face';
 import { resolveFieldValue } from './utils';
 import { ensureSvgDataUriDimensions } from './qr-renderer';
 import { paintCertificate, type QrPlacement } from './certificate-paint';
-import { computeExportScale, EXPORT_JPEG_QUALITY, PDF_MAX_PNG_BYTES } from './export-scale';
+import { computeExportScale, EXPORT_JPEG_QUALITY, PDF_MAX_PNG_BYTES, pdfPagePixels } from './export-scale';
 
 export type { QrPlacement } from './certificate-paint';
 
@@ -87,18 +88,18 @@ export function blobToBase64(blob: Blob): Promise<string> {
 // previews) do not re-decode the same logo/signature.
 const imageElementCache = new Map<string, HTMLImageElement>();
 
-function decodeImageElement(src: string): Promise<HTMLImageElement | null> {
+function decodeImageElement(src: string): Promise<HTMLImageElement> {
   const normalizedSrc = ensureSvgDataUriDimensions(src);
   const cached = imageElementCache.get(normalizedSrc);
   if (cached) return Promise.resolve(cached);
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const img = new Image();
     img.onload = () => {
       if (imageElementCache.size > 100) imageElementCache.clear();
       imageElementCache.set(normalizedSrc, img);
       resolve(img);
     };
-    img.onerror = () => resolve(null);
+    img.onerror = () => reject(new Error('Could not decode a saved certificate image or QR logo.'));
     img.src = normalizedSrc;
   });
 }
@@ -166,7 +167,7 @@ export async function drawCertificateToCanvas(
     box,
     value: box.kind === 'static' ? box.staticText ?? ''
       : frozenFields ? (Object.hasOwn(row, box.field) ? row[box.field] : '') : resolveFieldValue(box.field, row),
-    font: getFontFamilyCSS(box.fontFamily),
+    font: getFontFamilyCSS(fontRenderFamily(box)),
   }));
   paintCertificate(ctx, {
     artwork: templateImage, width: logicalW, height: logicalH, targetWidth: canvasW, targetHeight: canvasH, images: imageLayers,
@@ -261,10 +262,11 @@ export async function generateCertificate(
   if (includePdf) {
     const { jsPDF } = await import('jspdf');
     const isLandscape = naturalW > naturalH;
+    const page = pdfPagePixels(naturalW, naturalH);
     const pdf = new jsPDF({
       orientation: isLandscape ? 'landscape' : 'portrait',
       unit: 'px',
-      format: [naturalW, naturalH],
+      format: page,
     });
 
     // Prefer lossless PNG inside PDFs so small QR modules and typography stay
@@ -280,8 +282,8 @@ export async function generateCertificate(
       usePng ? 'PNG' : 'JPEG',
       0,
       0,
-      naturalW,
-      naturalH,
+      page[0],
+      page[1],
       undefined,
       'FAST'
     );

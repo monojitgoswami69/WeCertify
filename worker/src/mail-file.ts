@@ -1,5 +1,6 @@
 import { mkdtemp, open, rm, type FileHandle } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { benchmarkSizeOverride } from './env.js';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import type { SendMailOptions } from 'nodemailer';
@@ -36,7 +37,7 @@ export async function stageGmailMessage(
     });
     for await (const chunk of message as AsyncIterable<Buffer>) {
       signal?.throwIfAborted();
-      if (process.env.WORKER_BENCH_IGNORE_SIZE_LIMIT !== '1' && bytes + chunk.length > MAX_GMAIL_MESSAGE_BYTES) {
+      if (!benchmarkSizeOverride() && bytes + chunk.length > MAX_GMAIL_MESSAGE_BYTES) {
         throw new MailSizeError('Email exceeds Gmail message limit.');
       }
       for (let offset = 0; offset < chunk.length;) {

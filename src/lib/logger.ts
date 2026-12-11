@@ -54,6 +54,8 @@ export const log = {
 const requestIds = new WeakMap<Request, string>();
 
 export function requestIdOf(request: Request): string {
+  const incoming = request.headers.get('x-request-id');
+  if (incoming && /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(incoming)) return incoming;
   const existing = requestIds.get(request);
   if (existing) return existing;
   const id = randomUUID();

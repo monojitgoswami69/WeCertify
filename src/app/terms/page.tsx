@@ -88,7 +88,7 @@ export default function TermsOfServicePage() {
               4. Sending certificates through Gmail
             </h2>
             <p>
-              If you want to email certificates, connect Gmail using the same Google account you signed in with. Gmail’s sending limits and delivery rules apply. Keep the Studio tab open until your batch finishes.
+              Connect the Gmail account matching your sign-in address. Gmail’s sending limits and delivery rules apply. Browser delivery needs an open tab; authorized background delivery continues after you close it. Gmail acceptance does not guarantee inbox delivery.
             </p>
             <p>
               Use the integration in line with <a href="https://policies.google.com/terms" className="text-primary-800 underline underline-offset-2">Google’s Terms of Service</a> and the <a href="https://developers.google.com/terms/api-services-user-data-policy" className="text-primary-800 underline underline-offset-2">Google API Services User Data Policy</a>. You can disconnect Gmail from Studio at any time.

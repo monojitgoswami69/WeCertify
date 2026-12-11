@@ -10,7 +10,6 @@ import {
   updateMailLimits,
 } from '../../../../lib/platform-access';
 import { MAX_MAILS_PER_MINUTE, MAX_MAILS_PER_SECOND } from '../../../../lib/mail-limits';
-import { sendAccountNotice } from '../../../../lib/platform-notice-queue';
 
 const emailSchema = z.string().trim().toLowerCase().max(254).pipe(z.email());
 const grantSchema = z.object({ email: emailSchema, role: z.enum(['user', 'admin']).default('user') });
@@ -43,7 +42,6 @@ export async function POST(request: Request) {
 
   const { email, role } = result.data;
   if (!await addToPlatformAccess(email, role, admin)) return accessDenied();
-  await sendAccountNotice(email, 'access-granted', new URL(request.url).origin);
   return ok({ access: await listPlatformAccess(), callerRole: admin.role });
 }
 
@@ -58,8 +56,7 @@ export async function PUT(request: Request) {
   }
 
   const { email, canIssueCertificates } = result.data;
-  if (!await updateIssuanceAccess(email, canIssueCertificates, admin.role)) return accessDenied();
-  await sendAccountNotice(email, canIssueCertificates ? 'issuance-enabled' : 'issuance-disabled', new URL(request.url).origin);
+  if (!await updateIssuanceAccess(email, canIssueCertificates, admin.role, admin.userId)) return accessDenied();
   return ok({ access: await listPlatformAccess(), callerRole: admin.role });
 }
 
@@ -76,7 +73,7 @@ export async function PATCH(request: Request) {
     }, { status: 400 });
   }
   const { email, ...limits } = result.data;
-  if (!await updateMailLimits(email, limits)) {
+  if (!await updateMailLimits(email, limits, admin.userId)) {
     return NextResponse.json({ detail: 'Account is not on the access list' }, { status: 404 });
   }
   return ok({ access: await listPlatformAccess(), callerRole: admin.role });
@@ -91,7 +88,6 @@ export async function DELETE(request: Request) {
   if (!result.success) {
     return NextResponse.json({ detail: 'Enter a valid email address' }, { status: 400 });
   }
-  if (!await removeFromPlatformAccess(result.data, admin.role)) return accessDenied();
-  await sendAccountNotice(result.data, 'access-removed', new URL(request.url).origin);
+  if (!await removeFromPlatformAccess(result.data, admin.role, admin.userId)) return accessDenied();
   return ok({ access: await listPlatformAccess(), callerRole: admin.role });
 }

@@ -27,6 +27,7 @@ describe('worker-handoff PKCE and AES-256-GCM envelope', () => {
     const cipher = encryptHandoffSecret('4/0SecretOAuthCode', ctx, KEY);
     expect(cipher).not.toContain('4/0SecretOAuthCode');
     expect(decryptHandoffSecret(cipher, ctx, KEY)).toBe('4/0SecretOAuthCode');
+    expect(decryptHandoffSecret(cipher, ctx, 'b'.repeat(64), KEY)).toBe('4/0SecretOAuthCode');
 
     expect(() => decryptHandoffSecret(cipher, { ...ctx, userId: 'u2' }, KEY)).toThrow();
     expect(() => decryptHandoffSecret(cipher, { ...ctx, batchId: 'b2' }, KEY)).toThrow();

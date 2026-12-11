@@ -284,6 +284,7 @@ export function CanvasEditor() {
     };
   }, []);
 
+  const locked = useAppStore(state => state.issuanceStarted || state.isBatchRegistering);
   const {
     zoom,
     pan,
@@ -305,7 +306,7 @@ export function CanvasEditor() {
     onRedo: handleRedo,
     onDeleteActive: handleDeleteActive,
     onArrowNudge: handleArrowNudge,
-    isDrawingEnabled: Boolean(templateImage),
+    isDrawingEnabled: Boolean(templateImage) && !locked,
     onEscape: () => {
       setActiveBox(null);
       setActiveQrId(null);
@@ -1030,6 +1031,7 @@ export function CanvasEditor() {
         }}
       >
         <canvas
+          aria-label="Certificate layout canvas"
           ref={canvasRef}
           className="bg-white block"
           style={{

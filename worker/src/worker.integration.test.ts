@@ -71,6 +71,7 @@ describe.skipIf(!hasDb)('worker end-to-end reliability, OAuth handoff, isolation
     tokenStatus?: number;
     userinfoEmail?: string;
     scope?: string;
+    beforeExchange?: () => Promise<void>;
     expiresIn?: number;
   } = {};
   let simGmailHandler: (reqUrl: string, headers: http.IncomingHttpHeaders, body: Buffer) => {
@@ -213,9 +214,10 @@ describe.skipIf(!hasDb)('worker end-to-end reliability, OAuth handoff, isolation
     server = http.createServer((req, res) => {
       const chunks: Buffer[] = [];
       req.on('data', (c) => chunks.push(c));
-      req.on('end', () => {
+      req.on('end', async () => {
         const body = Buffer.concat(chunks);
         if (req.url === '/oauth/token') {
+          await simOAuthBehavior.beforeExchange?.();
           if (simOAuthBehavior.tokenStatus && simOAuthBehavior.tokenStatus !== 200) {
             res.writeHead(simOAuthBehavior.tokenStatus, { 'Content-Type': 'application/json' });
             res.end(JSON.stringify({ error: 'invalid_grant' }));
@@ -302,6 +304,8 @@ describe.skipIf(!hasDb)('worker end-to-end reliability, OAuth handoff, isolation
     expect(dup.reused).toBe(true);
     expect(dup.batch.id).toBe(batch.id);
     expect(dup.batch.counts.queued).toBe(certIds.length);
+    await expect(enqueueMailBatch({ user: userA, eventId, certificateIds: [certIds[0]] }))
+      .rejects.toMatchObject({ status: 409, activeBatch: { id: batch.id } });
 
     // Cross-account isolation: Issuer B cannot see, authorize, or cancel Issuer A's batch
     expect(await getOwnedBatchSummary(issuerBId, batch.id)).toBeNull();
@@ -349,6 +353,8 @@ describe.skipIf(!hasDb)('worker end-to-end reliability, OAuth handoff, isolation
     expect(gmailCallCount).toBe(2);
     expect(seenRecipients).toEqual(new Set(['alice', 'bob']));
     const joinedBodies = capturedBodies.join('\n');
+    expect(joinedBodies).toContain('Congrats Alice Worker!');
+    expect(joinedBodies).not.toContain('{{Name}}');
     expect(joinedBodies).toMatch(/filename="?Alice_Worker\.png"?/);
     expect(joinedBodies).toMatch(/filename="?Alice_Worker\.pdf"?/);
     expect(joinedBodies).toMatch(/filename="?Bob_Worker\.png"?/);
@@ -366,6 +372,9 @@ describe.skipIf(!hasDb)('worker end-to-end reliability, OAuth handoff, isolation
     expect(handoffRows[0].encryptedCode).toBeNull();
     expect(handoffRows[0].encryptedVerifier).toBeNull();
     expect(handoffRows[0].encryptedRefreshToken).toBeNull();
+    const notices = await pool.query('select subject,body from platform_notices where to_email=$1 and body like $2', [issuerAEmail, `%/track/${batch.id}%`]);
+    expect(notices.rows.map(row => row.subject).sort()).toEqual(['Your WeCertify batch is complete','Your WeCertify batch has started','Your WeCertify batch is first in line'].sort());
+    expect(notices.rows.find(row => row.subject.endsWith('complete'))?.body).toContain('alice.recip@example.test> accepted');
 
     // Logs must never contain access tokens, refresh tokens, auth codes, or emails
     const allLogs = logLines.join('\n');
@@ -392,6 +401,31 @@ describe.skipIf(!hasDb)('worker end-to-end reliability, OAuth handoff, isolation
     simOAuthBehavior = {};
     // Cancel cleanup so active unique constraint clears
     await cancelOwnedMailBatch(issuerAId, batch.id);
+  });
+
+  it('keeps a pending provider exchange off the queue and respects cancellation during consent', async () => {
+    const user = { userId: issuerAId, email: issuerAEmail, name:'Issuer A', role:'user' as const, platformRole:'user' as const, canIssueCertificates:true as const };
+    const {eventId,certIds} = await seedEventWithCerts(user,[{name:'Fixture',email:'fixture@example.test'}]);
+    const {batch} = await enqueueMailBatch({user,eventId,certificateIds:certIds});
+    createdBatchIds.push(batch.id);
+    let entered!: () => void;
+    let release!: () => void;
+    const exchange = new Promise<void>(resolve => { entered = resolve; });
+    const hold = new Promise<void>(resolve => { release = resolve; });
+    simOAuthBehavior = { beforeExchange: () => { entered(); return hold; } };
+    const pending = authorizeBatchInDb(user,batch.id);
+    try {
+      await exchange;
+      expect((await getOwnedBatchSummary(user.userId,batch.id))?.status).toBe('awaiting_auth');
+      const claim = await claimNextQueuedBatch({ ...worker, workerId: 'slow-consent', leaseSeconds: 60, handoffKey: HANDOFF_KEY,
+        logger: createWorkerLogger('slow-consent', () => {}) });
+      expect(claim).toBeNull();
+      await cancelOwnedMailBatch(user.userId,batch.id);
+    } finally { release(); simOAuthBehavior = {}; }
+    await expect(pending).rejects.toMatchObject({status:409});
+    expect((await getOwnedBatchSummary(user.userId,batch.id))?.status).toBe('cancelled');
+    const result = await pool.query('select encrypted_refresh_token from mail_batch_oauth_handoffs where batch_id=$1',[batch.id]);
+    expect(result.rows[0].encrypted_refresh_token).toBeNull();
   });
 
   it('handles duplicate worker claims cleanly via FOR UPDATE SKIP LOCKED', async () => {
@@ -577,6 +611,39 @@ describe.skipIf(!hasDb)('worker end-to-end reliability, OAuth handoff, isolation
     await cancelOwnedMailBatch(issuerAId, batch.id);
   });
 
+  it('selects eligible recipients beyond the first 2,000 rows', async () => {
+    const user = { userId: issuerAId, email: issuerAEmail, name: 'Issuer A', role: 'user' as const, platformRole: 'user' as const, canIssueCertificates: true };
+    const { eventId, certIds } = await seedEventWithCerts(user, [{ name: 'Pending', email: 'pending@example.test' }]);
+    await pool.query(`insert into certificates (user_id,event_id,token_hash,recipient_name,recipient_email,render_fields,status,mail_status,issued_at)
+      select $1,$2,gen_random_uuid()::text,'Accepted',n || '@example.test','{}','issued','accepted',now()-interval '1 day' from generate_series(1,2000) n`, [issuerAId,eventId]);
+    const { batch } = await enqueueMailBatch({ user, eventId });
+    createdBatchIds.push(batch.id);
+    const items = await db.select({ id: mailBatchItems.certificateId }).from(mailBatchItems).where(eq(mailBatchItems.batchId, batch.id));
+    expect(items).toEqual([{ id: certIds[0] }]);
+    await cancelOwnedMailBatch(issuerAId, batch.id);
+  });
+
+  it('keeps a usable refresh grant through a temporary Google outage', async () => {
+    const user = { userId: issuerAId, email: issuerAEmail, name: 'Issuer A', role: 'user' as const, platformRole: 'user' as const, canIssueCertificates: true };
+    const { eventId } = await seedEventWithCerts(user, [{ name: 'Temporary outage', email: 'outage@example.test' }]);
+    const { batch } = await enqueueMailBatch({ user, eventId });
+    createdBatchIds.push(batch.id);
+    await authorizeBatchInDb(user, batch.id);
+    const run = () => processSingleQueuedBatch({ ...worker, env: workerEnvFor('retry'), logger: createWorkerLogger('retry', () => {}), shutdownSignal: new AbortController().signal });
+    const before = gmailCallCount;
+    try {
+      simOAuthBehavior = { tokenStatus: 503 };
+      await run();
+      expect(await getOwnedBatchSummary(issuerAId, batch.id)).toMatchObject({ status: 'queued', counts: { queued: 1 } });
+      expect(gmailCallCount).toBe(before);
+      await db.update(mailBatches).set({ nextAttemptAt: new Date(0) }).where(eq(mailBatches.id, batch.id));
+      simOAuthBehavior = {};
+      simGmailHandler = () => ({ status: 200, json: { id: 'accepted-after-outage' } });
+      await run();
+      expect(await getOwnedBatchSummary(issuerAId, batch.id)).toMatchObject({ status: 'completed', counts: { accepted: 1 } });
+    } finally { simOAuthBehavior = {}; }
+  });
+
   it('recovers only the worker’s exact interrupted attempt and preserves an earlier acceptance', async () => {
     const userA = { userId: issuerAId, email: issuerAEmail, name: 'Issuer A', role: 'user' as const, platformRole: 'user' as const, canIssueCertificates: true as const };
     const { eventId, certIds } = await seedEventWithCerts(userA, [
@@ -588,6 +655,7 @@ describe.skipIf(!hasDb)('worker end-to-end reliability, OAuth handoff, isolation
     const past = new Date(Date.now() - 180_000);
     const oldAttempt = crypto.randomUUID();
     const otherAttempt = crypto.randomUUID();
+    await authorizeBatchInDb(userA, batch.id);
     await db.update(mailBatches).set({ status: 'running', leaseExpiresAt: past }).where(eq(mailBatches.id, batch.id));
     await db.update(mailBatchItems).set({
       status: 'sending', dispatchAttemptId: oldAttempt, submittedToGmailAt: past,
@@ -602,6 +670,10 @@ describe.skipIf(!hasDb)('worker end-to-end reliability, OAuth handoff, isolation
     await recoverAbandonedWork(worker.pool, createWorkerLogger('worker-recover-correlation', () => {}));
     expect(await getOwnedBatchSummary(issuerAId, batch.id))
       .toMatchObject({ status: 'completed', counts: { unknown: 2, queued: 0 } });
+    const reports = await pool.query("select id from platform_notices where subject='Your WeCertify batch is complete' and to_email=$1 and body like $2", [issuerAEmail, `%/track/${batch.id}%`]);
+    expect(reports.rowCount).toBe(1);
+    const grants = await pool.query('select encrypted_refresh_token from mail_batch_oauth_handoffs where batch_id=$1', [batch.id]);
+    expect(grants.rows).toEqual([{ encrypted_refresh_token: null }]);
     expect(await reconcileMail(issuerAId, certIds[0], oldAttempt, false)).toBe('accepted');
     const [intact] = await db.select({ status: certificates.mailStatus, attempt: certificates.mailAttemptId })
       .from(certificates).where(eq(certificates.id, certIds[1]));

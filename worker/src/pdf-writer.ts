@@ -1,7 +1,7 @@
 import type { Canvas } from '@napi-rs/canvas';
 import { pipeline, Readable } from 'node:stream';
 import { createDeflate } from 'node:zlib';
-import { EXPORT_JPEG_QUALITY, PDF_MAX_PNG_BYTES } from '../../src/lib/export-scale.js';
+import { EXPORT_JPEG_QUALITY, PDF_MAX_PNG_BYTES, pdfPagePixels } from '../../src/lib/export-scale.js';
 import { MAX_MAIL_ATTACHMENT_BYTES } from '../../src/lib/mail-staging.js';
 import { MailSizeError } from './mail-file.js';
 
@@ -120,9 +120,10 @@ export async function buildCertificatePdfFromCanvas(params: {
 }): Promise<Buffer> {
   const { canvas, targetWidth, targetHeight, naturalWidth, naturalHeight, pngBytes } = params;
   const maxBytes = params.maxBytes ?? MAX_MAIL_ATTACHMENT_BYTES;
+  const [pageWidth, pageHeight] = pdfPagePixels(naturalWidth, naturalHeight);
   const geometry = {
-    ptWidth: Number((naturalWidth * (4 / 3)).toFixed(4)),
-    ptHeight: Number((naturalHeight * (4 / 3)).toFixed(4)),
+    ptWidth: Number((pageWidth * (4 / 3)).toFixed(4)),
+    ptHeight: Number((pageHeight * (4 / 3)).toFixed(4)),
     imgWidth: targetWidth,
     imgHeight: targetHeight,
   };

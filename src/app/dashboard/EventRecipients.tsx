@@ -2,10 +2,9 @@
 
 import { useMemo, useState, type FormEvent } from 'react';
 import { FileSpreadsheet, UserPlus } from 'lucide-react';
-import type { DashboardParticipant } from '../api/dashboard/route';
 import {
   apiFetch, fetchEventDesign, registerCertificates,
-  type EventDesignResponse, type RegisterCertificateItem,
+  type EventDesignResponse, fetchEventParticipants,
 } from '../../lib/api-client';
 import { freezeRenderFields, getDesignFields } from '../../lib/render-fields';
 import { emailIssuedCertificate } from '../../lib/issued-certificate';
@@ -14,6 +13,7 @@ import { rosterIdentity, type ReviewRecord } from '../../lib/batch-review';
 import { singleRecipientEmail } from '../../lib/mail-preferences';
 import { decodeDesignImage } from '../../lib/workspace-loader';
 import { readCsvFile, type ParsedCsv } from '../../lib/csv-parser';
+import { registrationChunks } from '../../lib/cert-registration';
 
 const names = ['name', 'fullname', 'recipientname', 'studentname', 'participantname', 'candidatename', 'membername'];
 const emails = ['email', 'emailaddress', 'recipientemail', 'mail'];
@@ -25,11 +25,10 @@ interface EventRecipientsProps {
   eventId: string;
   eventName: string;
   designLocked: boolean;
-  participants: DashboardParticipant[];
   onChange: () => Promise<void>;
 }
 
-export function EventRecipients({ eventId, eventName, designLocked, participants, onChange }: EventRecipientsProps) {
+export function EventRecipients({ eventId, eventName, designLocked, onChange }: EventRecipientsProps) {
   const [mode, setMode] = useState<'individual' | 'bulk' | 'confirm' | null>(null);
   const [designResponse, setDesignResponse] = useState<EventDesignResponse | null>(null);
   const [working, setWorking] = useState(false);
@@ -47,11 +46,6 @@ export function EventRecipients({ eventId, eventName, designLocked, participants
   const design = designResponse?.design;
   const fields = useMemo(() => design ? getDesignFields(design.layoutConfig) : [], [design]);
   const customFields = fields.filter((field) => !names.includes(normalize(field)) && !emails.includes(normalize(field)));
-  const existing = useMemo(() => ({
-    byIdentity: new Map(participants.map((row) => [rosterIdentity(row.recipientName, row.recipientEmail), row])),
-    names: new Set(participants.map((row) => row.recipientName.trim().toLowerCase())),
-    addresses: new Set(participants.map((row) => row.recipientEmail?.trim().toLowerCase()).filter(Boolean)),
-  }), [participants]);
 
   async function open(next: typeof mode) {
     setMode(next);
@@ -168,6 +162,12 @@ export function EventRecipients({ eventId, eventName, designLocked, participants
     try {
       const image = await decodeDesignImage(design);
       const extra = new Set(csv.review.extraColumns);
+      const fullRoster = await fetchEventParticipants(eventId);
+      const existing = {
+        byIdentity: new Map(fullRoster.map(row => [rosterIdentity(row.recipientName, row.recipientEmail), row])),
+        names: new Set(fullRoster.map(row => row.recipientName.trim().toLowerCase())),
+        addresses: new Set(fullRoster.map(row => row.recipientEmail?.trim().toLowerCase())),
+      };
       const records = csv.data.map((row, index) => {
         const number = csv.review.numbers[index];
         const name = row[nameColumn]?.trim() ?? '';
@@ -209,10 +209,8 @@ export function EventRecipients({ eventId, eventName, designLocked, participants
     let added = 0;
     let skipped = 0;
     try {
-      for (let i = 0; i < ready.length; i += 500) {
-        const items: RegisterCertificateItem[] = ready.slice(i, i + 500).map(({ name, email, row }) => ({
-          recipientName: name, recipientEmail: email, rowData: row,
-        }));
+      const inputs = ready.map(({ name, email, row }) => ({ recipientName: name, recipientEmail: email, rowData: row }));
+      for (const items of registrationChunks(inputs)) {
         const { outcomes } = await registerCertificates(items, { eventId });
         added += outcomes.filter(({ status }) => status === 'issued').length;
         skipped += outcomes.filter(({ status }) => status !== 'issued').length;

@@ -35,6 +35,7 @@ export function GenerateButton() {
 
   const {
     progress,
+    archiveNotice,
     logs,
     localPaused,
     isReady,
@@ -51,6 +52,7 @@ export function GenerateButton() {
     handleDone,
     handleDownloadErrorReport,
     handleDownloadZip,
+    hasZipArchive,
   } = useCertificateBatchGenerator();
 
   const formatDuration = (ms: number): string => {
@@ -320,6 +322,7 @@ export function GenerateButton() {
 
       {progress.status === 'completed' && (
         <div className="space-y-3">
+          {archiveNotice && <p role="status" className="text-sm text-slate-700">{archiveNotice}</p>}
           <div
             className={`p-3 rounded-lg ${
               progress.errors.length > 0
@@ -430,7 +433,7 @@ export function GenerateButton() {
         onRetryFailed={progress.errors.length > 0 ? handleRetry : undefined}
         isGenerating={false}
         zipBlob={zipBlob}
-        onDownloadZip={handleDownloadZip}
+        onDownloadZip={hasZipArchive ? handleDownloadZip : undefined}
         exportFormats={exportFormats}
       />
     </>

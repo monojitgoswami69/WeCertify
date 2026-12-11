@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { GoogleOAuthProvider, useGoogleLogin, useGoogleOAuth } from '@react-oauth/google';
 import { exchangeGoogleCode, type GoogleAccount } from '../../lib/api-client';
 
-const GOOGLE_CLIENT_ID = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID || '';
+import { useGoogleClientId } from '../account/GoogleClientConfig';
 
 interface GoogleConnectProps {
   onSuccess: (account: GoogleAccount) => void;
@@ -84,11 +84,12 @@ function GoogleConnectButton({ onSuccess, onError, email }: GoogleConnectProps) 
 }
 
 export function GmailAuthorization(props: GoogleConnectProps) {
-  if (!GOOGLE_CLIENT_ID) {
+  const clientId = useGoogleClientId();
+  if (!clientId) {
     return <p className="text-sm text-amber-800">Gmail sending is unavailable. Contact your administrator.</p>;
   }
   return (
-    <GoogleOAuthProvider clientId={GOOGLE_CLIENT_ID}>
+    <GoogleOAuthProvider clientId={clientId}>
       <GoogleConnectButton {...props} />
     </GoogleOAuthProvider>
   );

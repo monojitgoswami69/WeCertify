@@ -1,4 +1,5 @@
 import type { IssuedEventDesign } from './event-design';
+import type { DashboardParticipant } from '../app/api/dashboard/route';
 import type { EmailSettings, PersistedMailStatus } from '../types';
 import { ISSUANCE_ACCESS_CHANGED_EVENT, ISSUANCE_REQUIRED_HEADER } from './access-role';
 import { encryptStagedMail, INLINE_MAIL_BODY_THRESHOLD_BYTES, packMailAttachments, type MailAttachmentSlot } from './mail-staging';
@@ -32,12 +33,23 @@ function getAuthHeader(): Record<string, string> {
  * without a CORS grant we never issue) is the CSRF defense for mutations.
  */
 const CSRF_HEADERS = { 'X-Certify-Request': '1' };
+let activeAccount: string | null = null;
+let accountRequests = new AbortController();
+
+export function bindApiAccount(userId: string | null) {
+  if (activeAccount === userId) return;
+  accountRequests.abort();
+  accountRequests = new AbortController();
+  activeAccount = userId;
+}
 
 /** Browser requests use the session cookie and support legacy bearer sessions. */
 export async function apiFetch(path: string, init: RequestInit = {}): Promise<Response> {
   const headers = new Headers({ ...CSRF_HEADERS, ...getAuthHeader() });
+  if (activeAccount) headers.set('X-Certify-Account', activeAccount);
   new Headers(init.headers).forEach((value, name) => headers.set(name, value));
-  const response = await fetch(path, { ...init, credentials: 'same-origin', headers });
+  const signal = init.signal ? AbortSignal.any([init.signal, accountRequests.signal]) : accountRequests.signal;
+  const response = await fetch(path, { ...init, credentials: 'same-origin', headers, signal });
   if (typeof window !== 'undefined' && response.headers.get(ISSUANCE_REQUIRED_HEADER) === '1') {
     window.dispatchEvent(new Event(ISSUANCE_ACCESS_CHANGED_EVENT));
   }
@@ -65,11 +77,12 @@ export interface RegistrationOutcome {
 /** Registers recipients against one immutable issued design. */
 export async function registerCertificates(
   items: RegisterCertificateItem[],
-  event: { eventId: string; eventName?: string; label?: string; design?: IssuedEventDesign; mailPreferences?: EmailSettings }
+  event: { eventId: string; eventName?: string; label?: string; design?: IssuedEventDesign; mailPreferences?: EmailSettings },
+  owner?: string,
 ) {
   const response = await apiFetch(`${API_BASE}/certificates/register`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...(owner ? { 'X-Certify-Account': owner } : {}) },
     body: JSON.stringify({ certificates: items, ...event }),
   });
   const data = await response.json().catch(() => ({}));
@@ -348,6 +361,16 @@ export async function fetchEventDesign(eventId: string, signal?: AbortSignal): P
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(data.detail || 'Could not load the certificate design');
   return data;
+}
+
+export async function fetchEventParticipants(eventId: string, certificateId?: string): Promise<DashboardParticipant[]> {
+  const query = new URLSearchParams({ eventId, includeRowData: 'true' });
+  if (certificateId) query.set('certificateId', certificateId);
+  const response = await apiFetch(`/api/dashboard?${query}`, { cache: 'no-store' });
+  if (!response.ok) throw new Error('Could not load the event roster.');
+  const { participants } = await response.json();
+  if (!Array.isArray(participants)) throw new Error('Incomplete event roster.');
+  return participants;
 }
 
 export interface BackgroundMailBatchSummary {

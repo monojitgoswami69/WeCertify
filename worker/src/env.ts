@@ -1,6 +1,7 @@
 import os from 'node:os';
 import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
+import { configuredValues, serviceOrigin } from '../../src/lib/env-values.js';
 
 const workerEnvSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -10,7 +11,9 @@ const workerEnvSchema = z.object({
   NEXT_PUBLIC_GOOGLE_CLIENT_ID: z.string().min(1).optional(),
   GOOGLE_CLIENT_SECRET: z.string().min(1),
   WECERTIFY_WORKER_API_KEY: z.string().regex(/^[0-9a-f]{64}$/i, 'Must be 64 hex chars'),
-  NEXT_PUBLIC_APP_URL: z.string().url().default('https://wecertify.tech'),
+  WECERTIFY_HANDOFF_KEY: z.string().regex(/^[\da-f]{64}$/i).optional(),
+  WECERTIFY_PREVIOUS_HANDOFF_KEY: z.string().regex(/^[\da-f]{64}$/i).optional(),
+  NEXT_PUBLIC_APP_URL: serviceOrigin.default('https://wecertify.tech'),
 
   // Optional direct R2 read credentials (if buckets require authenticated S3 GET fallback)
   R2_ACCOUNT_ID: z.string().min(1).optional(),
@@ -41,6 +44,10 @@ export type WorkerEnv = z.infer<typeof workerEnvSchema> & {
   resolvedWorkerId: string;
 };
 
+export function benchmarkSizeOverride() {
+  return process.env.NODE_ENV !== 'production' && process.env.WORKER_BENCH_IGNORE_SIZE_LIMIT === '1';
+}
+
 let cachedDefaultWorkerId: string | null = null;
 
 function defaultWorkerId(): string {
@@ -51,7 +58,9 @@ function defaultWorkerId(): string {
 }
 
 export function loadWorkerEnv(raw: NodeJS.ProcessEnv = process.env): WorkerEnv {
-  const parsed = workerEnvSchema.parse(raw);
+  const parsed = workerEnvSchema.parse(configuredValues(raw, Object.keys(workerEnvSchema.shape)));
+  if (parsed.GOOGLE_CLIENT_ID && parsed.NEXT_PUBLIC_GOOGLE_CLIENT_ID && parsed.GOOGLE_CLIENT_ID !== parsed.NEXT_PUBLIC_GOOGLE_CLIENT_ID) throw new Error('Google client IDs must match.');
+  if (parsed.NODE_ENV === 'production' && (parsed.WORKER_GMAIL_API_BASE !== 'https://gmail.googleapis.com' || parsed.WORKER_OAUTH_TOKEN_URL !== 'https://oauth2.googleapis.com/token' || parsed.WORKER_OAUTH_USERINFO_URL !== 'https://www.googleapis.com/oauth2/v3/userinfo')) throw new Error('Provider endpoint overrides are only available for local testing.');
   const resolvedDatabaseUrl = parsed.WORKER_DATABASE_URL || (parsed.NODE_ENV === 'production' ? undefined : parsed.DATABASE_URL);
   if (!resolvedDatabaseUrl) {
     throw new Error('WORKER_DATABASE_URL (or DATABASE_URL in development) is required.');

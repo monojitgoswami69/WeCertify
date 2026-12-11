@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { mutationAllowed, forbiddenCsrfResponse } from '../../../lib/server-auth';
-import { and, desc, eq, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { db } from '../../../lib/db';
 import { certificates, events as eventsTable } from '../../../db/schema';
 import { requireIssuer } from '../../../lib/issuer-auth';
@@ -8,10 +8,11 @@ import { eventCertificatesWhere, findOwnedEvent } from '../../../lib/event-recor
 import { env } from '../../../lib/env';
 import { log, requestIdOf } from '../../../lib/logger';
 import { currentMailStatus } from '../../../lib/mail-delivery';
-import { legacyVerificationOrigin } from '../../../lib/verification-links';
+import { buildVerifyUrlFor, legacyVerificationOrigin } from '../../../lib/verification-links';
+import { csvCell, sanitizeFilename } from '../../../lib/utils';
+import { isValidCertificateId } from '../../../lib/verification';
 import type { PersistedMailStatus } from '../../../types';
 
-export const dynamic = 'force-dynamic';
 
 export interface DashboardParticipant {
   id: string;
@@ -22,6 +23,8 @@ export interface DashboardParticipant {
   templateName: string | null;
   rowData?: Record<string, string> | null;
   renderFields?: Record<string, string> | null;
+  hasRenderFields?: boolean;
+  publicNameHidden?: boolean;
   mailStatus: PersistedMailStatus;
   mailVersion: string | null;
   mailUpdatedAt: string | null;
@@ -57,29 +60,55 @@ export interface DashboardStats {
   revokedCertificates: number;
 }
 
-function eventDetailResponse(event: DashboardEventSummary, participants: DashboardParticipant[]) {
+export type DeliverySummary = Record<PersistedMailStatus | 'ready', number>;
+export type UnconfirmedRecipient = Pick<DashboardParticipant,
+  'id' | 'recipientName' | 'recipientEmail' | 'mailVersion' | 'mailUpdatedAt' | 'mailDetail' | 'mailPriorAccepted'>;
+
+async function deliverySummary(userId: string, eventId: string, page: number) {
+  const scope = and(eventCertificatesWhere(userId, eventId), inArray(certificates.status, ['issued', 'static']),
+    sql`length(btrim(${certificates.recipientEmail})) > 0`);
+  const [groups, unconfirmed] = await Promise.all([
+    db.select({ status: currentMailStatus, count: sql<number>`count(*)::int`,
+      withFields: sql<number>`count(${certificates.renderFields})::int` }).from(certificates).where(scope).groupBy(currentMailStatus),
+    db.select({ id: certificates.id, recipientName: certificates.recipientName, recipientEmail: certificates.recipientEmail,
+      mailVersion: certificates.mailAttemptId, mailUpdatedAt: certificates.mailUpdatedAt, mailDetail: certificates.mailDetail,
+      mailPriorAccepted: certificates.mailPriorAccepted }).from(certificates).where(and(scope, sql`${currentMailStatus} = 'unknown'`))
+      .orderBy(desc(certificates.issuedAt), desc(certificates.id)).limit(15).offset(page * 15),
+  ]);
+  const counts: DeliverySummary = { pending: 0, failed: 0, accepted: 0, sending: 0, unknown: 0, ready: 0 };
+  for (const group of groups) {
+    counts[group.status] = group.count;
+    if (group.status === 'pending' || group.status === 'failed') counts.ready += group.withFields;
+  }
+  return NextResponse.json({ counts, unconfirmed }, { headers: { 'Cache-Control': 'private, no-store' } });
+}
+
+function eventDetailResponse(event: DashboardEventSummary, load: (after: string | null) => Promise<DashboardParticipant[]>, csv: boolean) {
   const encoder = new TextEncoder();
   let offset = 0;
-  // Vercel's buffered response limit can be exceeded by large private rosters.
-  // Serialize records in chunks while keeping the dashboard's JSON contract.
+  let after: string | null = null;
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
-      controller.enqueue(encoder.encode(`{"event":${JSON.stringify(event)},"participants":[`));
+      controller.enqueue(encoder.encode(csv ? '#,Certificate ID,Recipient Name,Recipient Email,Status,Issued At,Template Name,Verification URL\r\n' : `{"event":${JSON.stringify(event)},"participants":[`));
     },
-    pull(controller) {
-      if (offset === participants.length) {
-        controller.enqueue(encoder.encode(']}'));
+    async pull(controller) {
+      const rows = await load(after);
+      if (!rows.length) {
+        if (!csv) controller.enqueue(encoder.encode(']}'));
         controller.close();
         return;
       }
-      const end = Math.min(offset + 64, participants.length);
-      const chunk = participants.slice(offset, end).map((row) => JSON.stringify(row)).join(',');
-      controller.enqueue(encoder.encode(offset ? `,${chunk}` : chunk));
-      offset = end;
+      const chunk = csv ? rows.map((r,i) => [String(offset+i+1),r.id,r.recipientName,r.recipientEmail,r.status.toUpperCase(),r.issuedAt,r.templateName,
+        r.status === 'static' ? '' : buildVerifyUrlFor(r.id, event.verificationOrigin)].map(csvCell).join(',')+'\r\n').join('')
+        : (offset ? ',' : '') + rows.map(r => JSON.stringify(r)).join(',');
+      controller.enqueue(encoder.encode(chunk));
+      after = rows[rows.length-1].id;
+      offset += rows.length;
     },
   });
   return new Response(stream, {
-    headers: { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store' },
+    headers: { 'Content-Type': csv ? 'text/csv; charset=utf-8' : 'application/json', 'Cache-Control': 'private, no-store',
+      ...(csv ? { 'Content-Disposition': `attachment; filename="event.csv"; filename*=UTF-8''${encodeURIComponent(`event_${sanitizeFilename(event.eventName)}.csv`).replace(/'/g, '%27')}` } : {}) },
   });
 }
 
@@ -106,6 +135,9 @@ export async function GET(request: Request) {
     if (requestedId || requestedEvent) {
       const event = await findOwnedEvent(user.userId, { id: requestedId || undefined, name: requestedEvent });
       if (!event) return NextResponse.json({ detail: 'Event not found' }, { status: 404 });
+      const page = Number(searchParams.get('page') ?? 0);
+      if (!Number.isSafeInteger(page) || page < 0 || page > 2_000_000) return NextResponse.json({ detail: 'Invalid page.' }, { status: 400 });
+      if (searchParams.get('delivery') === 'summary') return await deliverySummary(user.userId, event.id, page);
       const selectFields = {
         id: certificates.id,
         recipientName: certificates.recipientName,
@@ -113,8 +145,8 @@ export async function GET(request: Request) {
         status: certificates.status,
         issuedAt: certificates.issuedAt,
         templateName: certificates.templateName,
-        scanCount: certificates.scanCount,
-        lastScannedAt: certificates.lastScannedAt,
+        hasRenderFields: sql<boolean>`${certificates.renderFields} is not null`,
+        publicNameHidden: certificates.publicNameHidden,
         mailStatus: currentMailStatus,
         mailVersion: certificates.mailAttemptId,
         mailUpdatedAt: certificates.mailUpdatedAt,
@@ -123,81 +155,52 @@ export async function GET(request: Request) {
         ...(includeRowData ? { rowData: certificates.rowData, renderFields: certificates.renderFields } : {}),
       };
 
-      const rows = event
-        ? await db
-            .select(selectFields)
-            .from(certificates)
-            .where(eventCertificatesWhere(user.userId, event.id))
-            .orderBy(desc(certificates.issuedAt))
-        : [];
-
-      let activeCount = 0;
-      let revokedCount = 0;
-      // ISO-8601 strings sort lexicographically, so min/max need no Date objects.
-      let firstIssuedAt = rows[0]?.issuedAt.toISOString() ?? event.createdAt.toISOString();
-      let lastIssuedAt = firstIssuedAt;
-      const eventTemplateName: string | null =
-        rows.find((r) => r.templateName)?.templateName || null;
-
-      const participants: DashboardParticipant[] = rows.map((r) => {
-        const isActive = r.status === 'issued' || r.status === 'static';
-        if (isActive) activeCount++;
-        else if (r.status === 'revoked') revokedCount++;
-
-        const isoDate = r.issuedAt.toISOString();
-        if (isoDate < firstIssuedAt) firstIssuedAt = isoDate;
-        if (isoDate > lastIssuedAt) lastIssuedAt = isoDate;
-
-        return {
-          id: r.id,
-          recipientName: r.recipientName,
-          recipientEmail: r.recipientEmail,
-          status: r.status,
-          issuedAt: isoDate,
-          templateName: r.templateName,
-          rowData: includeRowData ? ((r.rowData as Record<string, string> | null) || null) : null,
-          renderFields: r.renderFields ?? null,
-          mailStatus: r.mailStatus,
-          mailVersion: r.mailVersion,
-          mailUpdatedAt: r.mailUpdatedAt?.toISOString() ?? null,
-          mailPriorAccepted: r.mailPriorAccepted,
-          mailDetail: r.mailDetail,
-        };
-      });
-
-      const totalScans = rows.reduce((sum, r) => sum + (r.scanCount ?? 0), 0);
-      const scannedCerts = rows.filter((r) => (r.scanCount ?? 0) > 0).length;
-      let lastScanIso: string | null = null;
-      for (const r of rows) {
-        if (!r.lastScannedAt) continue;
-        const iso = r.lastScannedAt.toISOString();
-        if (!lastScanIso || iso > lastScanIso) {
-          lastScanIso = iso;
-        }
-      }
+      const scope = eventCertificatesWhere(user.userId, event.id);
+      const [stats] = await db.select({ certificateCount: sql<number>`count(*)::int`, activeCount: sql<number>`count(*) filter(where status in ('issued','static'))::int`,
+        revokedCount: sql<number>`count(*) filter(where status='revoked')::int`, templateName: sql<string|null>`max(template_name)`,
+        first: sql<string|null>`min(issued_at)::text`, last: sql<string|null>`max(issued_at)::text`, totalScans: sql<number>`coalesce(sum(scan_count),0)::int`,
+        scanned: sql<number>`count(*) filter(where scan_count>0)::int`, lastScan: sql<string|null>`max(last_scanned_at)::text` }).from(certificates).where(scope);
+      const search = searchParams.get('search')?.trim().toLowerCase();
+      const status = searchParams.get('status');
+      const recipient = searchParams.get('certificateId');
+      if (recipient && !isValidCertificateId(recipient)) return NextResponse.json({ detail: 'Invalid certificate ID' }, { status: 400 });
+      const load = async (after: string | null, limit: number, offset = 0): Promise<DashboardParticipant[]> => {
+        const rows = await db.select(selectFields).from(certificates).where(and(scope,
+          recipient ? eq(certificates.id, recipient) : undefined,
+          status === 'revoked' ? eq(certificates.status,'revoked') : status === 'issued' ? inArray(certificates.status,['issued','static']) : undefined,
+          search ? sql`strpos(lower(concat_ws(' ',recipient_name,recipient_email,id::text)),${search}) > 0` : undefined,
+          after ? sql`(issued_at,id) < (select issued_at,id from certificates where id=${after} and user_id=${user.userId})` : undefined,
+        )).orderBy(desc(certificates.issuedAt),desc(certificates.id)).offset(offset).limit(limit);
+        return rows.map(r => ({ ...r, issuedAt: r.issuedAt.toISOString(), mailUpdatedAt: r.mailUpdatedAt?.toISOString() ?? null,
+          rowData: (r.rowData as Record<string,string> | null) ?? null, renderFields: r.renderFields ?? null }));
+      };
 
       const eventSummary: DashboardEventSummary = {
         eventName: event.name,
         label: event.label,
         designLocked: event.designLocked,
         verificationOrigin: event.verificationOrigin ?? legacyVerificationOrigin(request),
-        certificateCount: rows.length,
-        activeCount,
-        revokedCount,
-        firstIssuedAt,
-        lastIssuedAt,
-        templateName: eventTemplateName,
+        certificateCount: stats.certificateCount,
+        activeCount: stats.activeCount,
+        revokedCount: stats.revokedCount,
+        firstIssuedAt: stats.first ? new Date(stats.first).toISOString() : event.createdAt.toISOString(),
+        lastIssuedAt: stats.last ? new Date(stats.last).toISOString() : event.createdAt.toISOString(),
+        templateName: stats.templateName,
         eventId: event?.id ?? null,
         validThrough: event?.validThrough ? event.validThrough.toISOString() : null,
         trackScans: event?.trackScans ?? false,
         scanSummary: {
-          totalScans,
-          scannedCertificates: scannedCerts,
-          lastScannedAt: lastScanIso,
+          totalScans: stats.totalScans,
+          scannedCertificates: stats.scanned,
+          lastScannedAt: stats.lastScan ? new Date(stats.lastScan).toISOString() : null,
         },
       };
 
-      return eventDetailResponse(eventSummary, participants);
+      if (searchParams.has('page') || recipient) {
+        const rows = await load(null,101,page*100);
+        return NextResponse.json({ event: eventSummary, participants: rows.slice(0,100), hasMore: rows.length > 100 }, { headers: { 'Cache-Control':'private, no-store' } });
+      }
+      return eventDetailResponse(eventSummary, after => load(after,includeRowData ? 32 : 256), searchParams.get('export') === 'csv');
     }
 
     // -------------------------------------------------------------

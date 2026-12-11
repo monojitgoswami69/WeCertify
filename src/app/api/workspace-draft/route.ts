@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server';
 import { eq, sql } from 'drizzle-orm';
+import { randomUUID } from 'node:crypto';
+import { isValidCertificateId } from '../../../lib/verification';
 import { db } from '../../../lib/db';
 import { workspaceDrafts } from '../../../db/schema';
 import { mutationAllowed, forbiddenCsrfResponse } from '../../../lib/server-auth';
@@ -23,14 +25,17 @@ export async function GET(request: Request) {
 
   try {
     const [row] = await db
-      .select({ state: workspaceDrafts.state, updatedAt: workspaceDrafts.updatedAt })
+      .select({ state: workspaceDrafts.state, updatedAt: workspaceDrafts.updatedAt, revision: workspaceDrafts.revision,
+        issued: sql<boolean>`exists(select 1 from events where user_id=${workspaceDrafts.userId} and id::text=(${workspaceDrafts.state}->>'issuanceEventId'))` })
       .from(workspaceDrafts)
       .where(eq(workspaceDrafts.userId, user.userId))
       .limit(1);
-    if (!row) return NextResponse.json({ draft: null });
+    const state = row?.state as { issuanceEventId?: string } | undefined;
     return NextResponse.json({
-      draft: { state: row.state, updatedAt: row.updatedAt.toISOString() },
-    });
+      revision: row?.revision ?? null,
+      issuanceEventId: row?.issued ? state?.issuanceEventId ?? null : null,
+      draft: row && isDraftState(state) ? { state, updatedAt: row.updatedAt.toISOString() } : null,
+    }, { headers: { 'Cache-Control': 'private, no-store' } });
   } catch (error) {
     log.error('drafts', 'Failed to load workspace draft', { requestId: requestIdOf(request) }, error);
     return NextResponse.json({ detail: 'Failed to load draft' }, { status: 500 });
@@ -48,21 +53,27 @@ export async function PUT(request: Request) {
 
   try {
     const body = await boundedBody(request, MAX_DRAFT_BYTES).json();
-    if (!isDraftState(body?.state)) {
+    const marker = typeof body?.issuanceEventId === 'string' && isValidCertificateId(body.issuanceEventId) ? body.issuanceEventId : null;
+    if (!marker && !isDraftState(body?.state)) {
       return NextResponse.json({ detail: 'Invalid workspace draft' }, { status: 400 });
     }
-    const state = { ...body.state, savedAt: new Date(body.state.savedAt).toISOString() };
     const updatedAt = new Date();
-
-    await db
+    const expected = request.headers.get('if-match');
+    if (expected && expected !== '*' && !isValidCertificateId(expected)) return NextResponse.json({ detail: 'Invalid draft revision' }, { status: 400 });
+    const savedAt = expected || marker ? updatedAt.toISOString() : new Date(Math.min(Date.parse(body.state.savedAt), updatedAt.getTime())).toISOString();
+    const state = marker ? { issuanceEventId: marker, savedAt } : { ...body.state, savedAt };
+    const revision = randomUUID();
+    const [saved] = await db
       .insert(workspaceDrafts)
-      .values({ userId: user.userId, state, updatedAt })
+      .values({ userId: user.userId, state, revision, updatedAt })
       .onConflictDoUpdate({
         target: workspaceDrafts.userId,
-        set: { state, updatedAt },
-        setWhere: sql`COALESCE(${workspaceDrafts.state}->>'savedAt', '') <= ${state.savedAt}`,
-      });
-    return NextResponse.json({ success: true });
+        set: { state: marker ? sql`${workspaceDrafts.state} || ${JSON.stringify(state)}::jsonb` : state, revision, updatedAt },
+        setWhere: expected === '*' ? sql`false` : expected ? eq(workspaceDrafts.revision, expected)
+          : sql`coalesce(${workspaceDrafts.state}->>'savedAt','') <= ${savedAt}`,
+      }).returning({ revision: workspaceDrafts.revision });
+    if (!saved) return NextResponse.json({ detail: 'A newer workspace draft exists. Reload before saving.' }, { status: 409 });
+    return NextResponse.json({ success: true, revision });
   } catch (error) {
     if (error instanceof BodyTooLarge) {
       return NextResponse.json({ detail: 'Draft too large to autosave' }, { status: 413 });
@@ -85,8 +96,17 @@ export async function DELETE(request: Request) {
   }
 
   try {
-    await db.delete(workspaceDrafts).where(eq(workspaceDrafts.userId, user.userId));
-    return NextResponse.json({ success: true });
+    const expected = request.headers.get('if-match');
+    if (expected && expected !== '*' && !isValidCertificateId(expected)) return NextResponse.json({ detail: 'Invalid draft revision' }, { status: 400 });
+    const revision = randomUUID();
+    const updatedAt = new Date();
+    const state = { savedAt: updatedAt.toISOString() };
+    const [deleted] = await db.insert(workspaceDrafts).values({ userId: user.userId, state, revision, updatedAt })
+      .onConflictDoUpdate({ target: workspaceDrafts.userId, set: { revision, state, updatedAt },
+        setWhere: expected === '*' ? sql`false` : expected ? eq(workspaceDrafts.revision, expected) : undefined })
+      .returning({ revision: workspaceDrafts.revision });
+    if (!deleted) return NextResponse.json({ detail: 'The draft changed. Reload before discarding it.' }, { status: 409 });
+    return NextResponse.json({ success: true, revision });
   } catch (error) {
     log.error('drafts', 'Failed to delete workspace draft', { requestId: requestIdOf(request) }, error);
     return NextResponse.json({ detail: 'Failed to delete draft' }, { status: 500 });

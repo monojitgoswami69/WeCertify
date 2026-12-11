@@ -72,7 +72,7 @@ export async function loadWorkspace({ copyEventId, templateId, shouldApply }: Lo
   store.setTemplate(file, image, `${file.name} (${image.width}×${image.height})`);
 
   const layout = template.layoutConfig;
-  if (Array.isArray(layout?.boxes)) store.setBoxes(layout.boxes);
+  if (Array.isArray(layout?.boxes)) store.setBoxes(layout.boxes.map(({fontAsset, ...editable}) => editable));
   if (Array.isArray(layout?.qrZones)) store.setQrZones(layout.qrZones);
   if (Array.isArray(layout?.images)) store.setImages(layout.images);
   if (layout?.defaultFont) store.setDefaultFont(layout.defaultFont);

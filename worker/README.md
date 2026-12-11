@@ -1,6 +1,6 @@
 # WeCertify Background Mail Worker
 
-Long-running process that dequeues background certificate mailing jobs from Neon Postgres, renders high-resolution PNG and PDF certificates from locked event designs using Skia (`@napi-rs/canvas`), exchanges ephemeral PKCE OAuth codes in memory, and sends directly through the issuer's Gmail account. It runs on any host. The root `Dockerfile` is the image.
+Long-running process that claims background certificate jobs from Neon, renders frozen designs with Skia, refreshes a batch-scoped Gmail grant and submits PNG/PDF attachments. The Next.js app exchanges the PKCE code. The root `Dockerfile` builds the portable worker.
 
 ---
 
@@ -37,12 +37,14 @@ Keep the **worker**, the **app**, and **Google OAuth** secrets strictly scoped:
 | `WORKER_DATABASE_URL` | — | **Required** | Dedicated least-privilege `certify_worker` role (`worker/sql/create-worker-role.sql`). |
 | `JWT_SECRET` | **Required** | **Never** | Cookie session signing/verification on Vercel. |
 | `GMAIL_TOKEN_ENCRYPTION_KEY` | Optional | **Never** | Only used by the legacy browser `google_credentials` store. |
-| `WECERTIFY_WORKER_API_KEY` | **Required** | **Required** | Shared 64-hex AES-256-GCM key binding `(handoffId, userId, batchId, kind)` on PKCE handoffs. |
+| `WECERTIFY_WORKER_API_KEY` | **Required** | **Required** | Private listener bearer, tracking-ticket and OAuth binding signature key. Also the handoff encryption key unless a separate key is configured. |
 | `ENABLE_BACKGROUND_MAIL_WORKER` | **Required (`true`)** | — | Explicit rollout gate activating background delivery UI & `/api/mail-batches`. |
 | `WORKER_URL` | Optional | — | Origin of the worker listener, with no path. The app appends the route, such as `/internal/mail-format`. |
+| `WORKER_PUBLIC_URL` | Optional | — | Browser-reachable HTTPS origin for the tracking socket if different from `WORKER_URL`. |
+| `WECERTIFY_HANDOFF_KEY` / `WECERTIFY_PREVIOUS_HANDOFF_KEY` | Optional | Optional | Dedicated 64-hex encryption key and one previous decryption key. With neither set, existing deployments use the API key. |
 | `WORKER_PORT` | — | Optional (`0`) | Port for that listener. `0` leaves it off. Additional private routes share this port. |
 | `NEXT_PUBLIC_GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_ID` | **Required** | **Required** | Google OAuth Web Client ID. |
-| `GOOGLE_CLIENT_SECRET` | Existing app OAuth configuration | **Required** | The worker exchanges the background OAuth code. |
+| `GOOGLE_CLIENT_SECRET` | Required for Gmail | **Required** | The app exchanges the code; the worker refreshes the grant. |
 | `NEXT_PUBLIC_APP_URL` | **Required** | Optional | Public HTTPS origin (`https://wecertify.tech`) fallback for QR links. |
 | `R2_PUBLIC_BASE_URL` | Required for R2 art | Required for R2 art | Exact asset origin for public template downloads. |
 | `R2_ACCOUNT_ID`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | Required for uploads | Optional | Use bucket-scoped, read-only credentials on the worker if it needs signed reads. |
@@ -93,7 +95,7 @@ Configure `R2_PUBLIC_BASE_URL` for public artwork and supply R2 access keys only
 
 Run `npm --prefix worker run test:integration` with `WORKER_TEST_DATABASE_URL` set to a disposable PostgreSQL database named `wecertify_worker_test` on loopback. The runner applies the Drizzle migrations, creates a restricted worker login, and starts the local HTTP adapter for app queries. CI runs this suite with a fresh PostgreSQL service. Google OAuth and Gmail are simulated. The plain `npm --prefix worker test` command skips database scenarios unless the fixture URLs are set.
 
-Apply migration `0013_track_worker_dispatch_attempt` before deploying this revision. The worker records the exact attempt ID before contacting Gmail, so expired lease recovery can reconcile that attempt without modifying another send. The migration also grants the new delivery columns to existing `certify_worker` roles.
+For the 0016/0017 cutover, stop new background enqueues, drain active sends, and stop old workers and notice producers before applying `npm run db:migrate` to the intended database. Deploy the app and worker together, then enable enqueue. Do not run the old application-level notice producer alongside the new transaction triggers. Pre-cutover unfinished consent windows need fresh consent; existing usable refresh grants remain readable with their previous key. Check `/health` and bearer-authenticated `/internal/health` when the listener is enabled. The latter exposes only aggregate queue delays, pauses and worker/notice readiness. The worker can execute `prune_delivery_metadata()` without general delete privileges.
 
 Long or repeated Gmail cooldowns and project quota errors pause the batch with recipients still queued. A paused worker discards its in-memory Gmail token. Resume by re-authorizing Gmail from the event after the displayed retry time or after the project quota has been resolved.
 
@@ -102,7 +104,7 @@ Long or repeated Gmail cooldowns and project quota errors pause the batch with r
 ## 5. Operations Runbook
 
 ### A. Batch shows `paused_auth` ("Paused — Gmail re-authorization needed")
-- **Cause**: Short-lived Google access token (~1h) expired during a large batch, the process restarted or stopped on `SIGTERM`, the OAuth handoff expired (>180s) before claiming, or the issuer picked the wrong Google account in consent.
+- **Cause**: The refresh grant expired (local limit seven days), Google rejected consent, the wrong account was selected, or lease recovery paused interrupted work. Normal short-lived access tokens refresh automatically. Temporary Google outages are queued for retry.
 - **Action**: Open **Dashboard → Event → Email delivery → Re-authorize Gmail to resume** (or Studio Email tab) and sign in with the issuing email address. Completed items are never re-sent.
 
 ### B. Items show `unknown` ("unconfirmed" — worker crash or Gmail 5xx/timeout)
@@ -112,7 +114,7 @@ Long or repeated Gmail cooldowns and project quota errors pause the batch with r
 ### C. Memory warnings (`rssMb >= WORKER_MEMORY_SOFT_LIMIT_MB`)
 - **Action**: Start with `WORKER_SEND_CONCURRENCY=1` and measure Linux RSS before increasing it. Background rendering caps the original at 16 megapixels and decoded image overlays at 8 megapixels combined. If both attachments exceed 24 MiB, choose PDF only. Larger templates are still available through the regular send flow.
 
-Local benchmarks use one delivery slot and a mock Gmail endpoint. Four sequential PDF sends from a textured 14.63 MiB, 4000×4000 JPEG peaked at 398 MiB of process RSS, compared with 554 MiB before the rendering and upload changes. A 16-recipient run peaked at 436 MiB, including a separate run with an 8-megapixel overlay. Measure representative templates on the host before increasing throughput.
+In the December repair drill, the Linux Node 24 image with a 512 MiB limit rendered a synthetic 4000×4000 design, an 8-megapixel overlay and a QR to both formats at 382 MiB peak process RSS. A concurrent size check deferred. This is a single render, not a host capacity guarantee. The mixed-outcome benchmark uses a mock Gmail endpoint; set `BENCH_RECIPIENTS=3` for the short CI run. Send rate, attachment sizes and memory depend on the actual roster and artwork.
 
 ### D. Stalled worker (`status = 'running'` after the process died)
 - Leases expire after `WORKER_LEASE_SECONDS` (default 90 seconds). A healthy worker returns interrupted renders to the queue and marks interrupted Gmail attempts as unconfirmed. If recipients are still queued, the batch waits for reauthorization. Otherwise, it shows the completed delivery report.

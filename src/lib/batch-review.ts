@@ -1,6 +1,6 @@
 import type { CsvRow, TextBox } from '../types';
 import { inspectCertificateText } from './certificate-text';
-import { collectFontFaces } from './font-face';
+import { collectFontFaces, fontRenderFamily } from './font-face';
 import { ensureFontsLoaded, getFontFamilyCSS } from './font-loader';
 import { delay, resolveFieldValue } from './utils';
 
@@ -23,11 +23,8 @@ export function rankReviewRecords(records: ReviewRecord[], layout: Map<number, L
   return [...records].sort((left, right) => priority(right) - priority(left));
 }
 
-export function selectRecipientName(row: CsvRow, boxes: TextBox[]): string {
-  const name = resolveFieldValue('Name', row).trim();
-  if (name) return name;
-  const firstField = boxes.find((box) => box.kind !== 'static' && box.field.trim())?.field;
-  return resolveFieldValue(firstField, row).trim() || Object.values(row)[0]?.trim() || 'Certificate Holder';
+export function selectRecipientName(row: CsvRow, column: string): string {
+  return Object.hasOwn(row, column) ? row[column].trim() : '';
 }
 
 export function rosterIdentity(name: string, email?: string | null): string {
@@ -73,7 +70,7 @@ export async function inspectBatchLayout(records: ReviewRecord[], boxes: TextBox
   const ctx = document.createElement('canvas').getContext('2d');
   if (!ctx) throw new Error('Certificate text could not be measured in this browser.');
   const layout = boxes.filter((box) => box.kind === 'static' || box.field.trim())
-    .map((box) => ({ box, font: getFontFamilyCSS(box.fontFamily) }));
+    .map((box) => ({ box, font: getFontFamilyCSS(fontRenderFamily(box)) }));
   let sliceStarted = performance.now();
   for (const { number, row } of records) {
     if (signal.aborted) break;

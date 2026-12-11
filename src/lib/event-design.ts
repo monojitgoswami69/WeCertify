@@ -10,6 +10,7 @@ export interface EventLayout {
 }
 
 export interface IssuedEventDesign {
+  fontAssets?: Record<string, NonNullable<TextBox['fontAsset']>>;
   imageData: string;
   /** Optional compressed WebP preview (<= 1400px longest edge) generated at issuance. */
   previewImageData?: string;

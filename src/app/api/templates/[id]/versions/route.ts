@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { readObjectBody } from '../../../../../lib/request-body';
 import { and, asc, eq } from 'drizzle-orm';
 import { db } from '../../../../../lib/db';
 import { templates, templateVersions } from '../../../../../db/schema';
@@ -80,12 +81,8 @@ export async function POST(
     return NextResponse.json({ detail: 'Template not found' }, { status: 404 });
   }
 
-  let body: { versionId?: unknown };
-  try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json({ detail: 'Invalid request body' }, { status: 400 });
-  }
+  const { body, denial: invalid } = await readObjectBody(request, 2048);
+  if (invalid) return invalid;
   const versionId = typeof body.versionId === 'string' ? body.versionId : '';
   if (!isValidCertificateId(versionId)) {
     return NextResponse.json({ detail: 'Invalid version id' }, { status: 400 });

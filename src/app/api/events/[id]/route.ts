@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { readObjectBody } from '../../../../lib/request-body';
 import { and, eq } from 'drizzle-orm';
 import { db } from '../../../../lib/db';
 import { events } from '../../../../db/schema';
@@ -27,19 +28,15 @@ export async function PATCH(
     return NextResponse.json({ detail: 'Event not found' }, { status: 404 });
   }
 
-  let body: { trackScans?: unknown; validThrough?: unknown; mailPreferences?: unknown };
-  try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json({ detail: 'Invalid request body' }, { status: 400 });
-  }
-
-  if (!body || typeof body !== 'object') return NextResponse.json({ detail: 'Invalid request body' }, { status: 400 });
+  const { body, denial: invalid } = await readObjectBody(request, 1024 * 1024);
+  if (invalid) return invalid;
+  if (!Object.keys(body).length || Object.keys(body).some(key => !['trackScans','validThrough','mailPreferences'].includes(key))) return NextResponse.json({ detail: 'Unknown or missing event setting' }, { status: 400 });
   const updates: { trackScans?: boolean; validThrough?: Date | null; updatedAt: Date; mailPreferences?: EmailSettings } = {
     updatedAt: new Date(),
   };
   if (body.trackScans !== undefined) {
-    updates.trackScans = Boolean(body.trackScans);
+    if (typeof body.trackScans !== 'boolean') return NextResponse.json({ detail: 'trackScans must be a boolean' }, { status: 400 });
+    updates.trackScans = body.trackScans;
   }
   if (body.mailPreferences !== undefined) {
     const preferences = readMailPreferences(body.mailPreferences);
@@ -55,7 +52,7 @@ export async function PATCH(
         return NextResponse.json({ detail: 'Invalid validThrough date' }, { status: 400 });
       }
       updates.validThrough = parsed;
-    }
+    } else return NextResponse.json({ detail: 'Invalid validThrough date' }, { status: 400 });
   }
 
   if (!env.DATABASE_URL) {

@@ -1,7 +1,7 @@
 import { log, requestIdOf } from '../../../../lib/logger';
 import { NextResponse } from 'next/server';
 import { mutationAllowed, forbiddenCsrfResponse } from '../../../../lib/server-auth';
-import { unauthorizedResponse, clearSessionCookie } from '../../../../lib/server-auth';
+import { changedAccountResponse, clearSessionCookie } from '../../../../lib/server-auth';
 import { getAuthenticatedUser, revokeAllSessions } from '../../../../lib/accounts';
 
 /**
@@ -11,13 +11,13 @@ import { getAuthenticatedUser, revokeAllSessions } from '../../../../lib/account
  */
 export async function POST(request: Request) {
   if (!mutationAllowed(request)) return forbiddenCsrfResponse();
-  const user = await getAuthenticatedUser(request);
-  if (!user) {
-    return unauthorizedResponse('Invalid or expired token');
-  }
-
   try {
-    await revokeAllSessions(request);
+    const user = await getAuthenticatedUser(request);
+    if (user) {
+      const changed = changedAccountResponse(request, user.userId);
+      if (changed) return changed;
+      await revokeAllSessions(request);
+    }
     const response = NextResponse.json({ success: true });
     clearSessionCookie(response);
     return response;

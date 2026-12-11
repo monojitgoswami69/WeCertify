@@ -1,41 +1,40 @@
 import type { EventLayout, IssuedEventDesign } from './event-design';
 import {
   isWithinImagePixelBudget,
+  matchesImageDimensions,
   MAX_INLINE_TEMPLATE_BYTES,
   MAX_TEMPLATE_DATA_URL_LENGTH,
   parseImageDataUrl,
 } from './image-validation';
 import { isAllowedR2TemplateUrl } from './r2-storage';
+import { PRESET_EMBLEMS } from './qr-renderer';
+import { z } from 'zod';
+
+const color = z.string().max(80);
+const coordinate = z.number().finite();
+const dimension = coordinate.positive();
+const boxSchema = z.object({
+  id: z.string().max(200).optional(), x: coordinate, y: coordinate, w: dimension, h: dimension,
+  kind: z.enum(['field','static']).optional(), field: z.string().optional(), staticText: z.string().optional(),
+  fontFamily: z.string().max(200).optional(), fontSize: dimension.max(10000).optional(), fontColor: color.optional(),
+  hAlign: z.enum(['left','center','right']).optional(), vAlign: z.enum(['top','middle','bottom']).optional(),
+  fontWeight: z.number().int().min(100).max(900).optional(), italic: z.boolean().optional(), underline: z.boolean().optional(),
+});
+const qrStyle = z.object({
+  quietZone: z.boolean().optional(),
+  bodyShape: z.enum(['square','rounded-connected','smooth','dots','extra-rounded','classy','classy-rounded','horizontal','vertical','diamond','star','hexagon','mosaic','leaf','rounded']).optional(),
+  eyeFrameShape: z.enum(['square','rounded','extra-rounded','circle','leaf','leaf-inverted','pointed-leaf','diamond','shield']).optional(),
+  eyeDotShape: z.enum(['square','dot','rounded','diamond','star','cross','leaf','ring']).optional(),
+  centerShape: z.enum(['square','circle','rounded','shield','diamond']).optional(),
+  patternColor: color.optional(), eyeFrameColor: color.optional(), eyeDotColor: color.optional(), backgroundColor: color.optional(), logo: z.string().optional(),
+});
+const zoneSchema = z.object({ id: z.string().max(200).optional(), x: coordinate, y: coordinate, size: dimension, style: qrStyle.optional() });
+const imageSchema = z.object({ id: z.string().max(200).optional(), x: coordinate, y: coordinate, w: dimension, h: dimension, src: z.string(), opacity: z.number().min(0).max(1).optional() });
+const layoutSchema = z.object({ boxes: z.array(boxSchema), qrZones: z.array(zoneSchema).optional(), images: z.array(imageSchema).max(30).optional(), defaultFont: z.string().max(200).optional(), defaultFontSize: dimension.optional(), defaultFontColor: color.optional() });
 
 const MAX_LAYOUT_JSON_LENGTH = 1024 * 1024;
-const MAX_LAYOUT_IMAGES = 30;
-const MAX_DECORATIVE_IMAGE_LENGTH = 3 * 1024 * 1024;
 const MAX_PREVIEW_IMAGE_EDGE = 1400;
 const MAX_PREVIEW_DATA_LENGTH = 2 * 1024 * 1024;
-
-function matchesImageDimensions(
-  parsed: { width: number; height: number } | null | undefined,
-  width: number,
-  height: number
-): boolean {
-  if (!parsed) return true;
-  const exactMatch = parsed.width === width && parsed.height === height;
-  const exifSwappedMatch = parsed.width === height && parsed.height === width;
-  return exactMatch || exifSwappedMatch;
-}
-
-function isOptionalFlag(value: unknown): boolean {
-  return value === undefined || typeof value === 'boolean';
-}
-
-function isOptionalFontWeight(value: unknown): boolean {
-  return value === undefined || (typeof value === 'number' && Number.isInteger(value) && value >= 100 && value <= 900);
-}
-
-function isFiniteOptionalNumber(value: unknown, min = -Infinity, max = Infinity): boolean {
-  if (value === undefined) return true;
-  return typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max;
-}
 
 /**
  * Shared validator for `EventLayout` objects persisted by both `/api/templates`
@@ -43,68 +42,45 @@ function isFiniteOptionalNumber(value: unknown, min = -Infinity, max = Infinity)
  * oversized/unverified embedded images, and non-finite geometry.
  */
 export function validateEventLayout(input: unknown): EventLayout | null {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
-  const layout = input as Partial<EventLayout>;
-  if (!Array.isArray(layout.boxes)) return null;
-  if (
-    layout.boxes.some(
-      (box) =>
-        !box ||
-        typeof box !== 'object' ||
-        (box.kind !== 'static' && typeof box.field !== 'string') ||
-        !isFiniteOptionalNumber(box.x) ||
-        !isFiniteOptionalNumber(box.y) ||
-        !isFiniteOptionalNumber(box.w, 0) ||
-        !isFiniteOptionalNumber(box.h, 0) ||
-        !isFiniteOptionalNumber(box.fontSize, 0.1, 10_000) ||
-        !isOptionalFontWeight(box.fontWeight) ||
-        !isOptionalFlag(box.italic) ||
-        !isOptionalFlag(box.underline)
-    )
-  ) {
-    return null;
-  }
+  if (!input || JSON.stringify(input).length > MAX_LAYOUT_JSON_LENGTH) return null;
+  const result = layoutSchema.safeParse(input);
+  if (!result.success) return null;
+  const layout = result.data;
+  if (layout.boxes.some(box => box.kind !== 'static' && typeof box.field !== 'string')) return null;
 
-  if (layout.qrZones !== undefined) {
-    if (
-      !Array.isArray(layout.qrZones) ||
-      layout.qrZones.some(
-        (zone) =>
-          !zone ||
-          typeof zone !== 'object' ||
-          !isFiniteOptionalNumber(zone.x) ||
-          !isFiniteOptionalNumber(zone.y) ||
-          !isFiniteOptionalNumber(zone.size, 0.1)
-      )
-    ) {
-      return null;
-    }
+  let pixels = 0;
+  const logos = new Set(layout.qrZones?.map(zone => zone.style?.logo).filter((src): src is string => !!src));
+  for (const src of [...(layout.images ?? []).map(image => image.src), ...logos]) {
+    if (PRESET_EMBLEMS.some(p => p.svgDataUri === src)) continue;
+    const dimensions = parseImageDataUrl(src)?.dimensions;
+    if (!dimensions) return null;
+    pixels += dimensions.width * dimensions.height;
+    if (pixels > 8_000_000) return null;
   }
-
-  if (layout.images !== undefined) {
-    if (
-      !Array.isArray(layout.images) ||
-      layout.images.length > MAX_LAYOUT_IMAGES ||
-      layout.images.some(
-        (image) =>
-          !image ||
-          typeof image !== 'object' ||
-          typeof image.src !== 'string' ||
-          image.src.length > MAX_DECORATIVE_IMAGE_LENGTH ||
-          !parseImageDataUrl(image.src) ||
-          !isFiniteOptionalNumber(image.x) ||
-          !isFiniteOptionalNumber(image.y) ||
-          !isFiniteOptionalNumber(image.w, 0) ||
-          !isFiniteOptionalNumber(image.h, 0) ||
-          !isFiniteOptionalNumber(image.opacity, 0, 1)
-      )
-    ) {
-      return null;
-    }
-  }
-
-  if (JSON.stringify(layout).length > MAX_LAYOUT_JSON_LENGTH) return null;
   return layout as EventLayout;
+}
+
+export function publicLayout(layout: EventLayout): EventLayout | null {
+  const boxes = layout.boxes.flatMap(box => {
+    const parsed = boxSchema.safeParse(box);
+    if (!parsed.success) return [];
+    const pinned = box.fontAsset;
+    return [{ ...parsed.data, ...(pinned && /^https:\/\/fonts\.gstatic\.com\/s\/[\w./%-]+$/.test(pinned.url) && /^[a-f0-9]{64}$/.test(pinned.sha256)
+      ? { fontAsset: { url: pinned.url, sha256: pinned.sha256 } } : {}) }];
+  });
+  const qrZones = (layout.qrZones ?? []).flatMap(zone => {
+    const parsed = zoneSchema.safeParse(zone);
+    if (!parsed.success) return [];
+    const style = parsed.data.style;
+    if (style?.logo && !/^data:image\/(png|jpe?g|webp|svg\+xml)[;,]/.test(style.logo)) return [];
+    return [parsed.data];
+  });
+  const images = (layout.images ?? []).flatMap(img => {
+    const parsed = imageSchema.safeParse(img);
+    return parsed.success && /^data:image\/(png|jpe?g|webp);base64,/.test(parsed.data.src) ? [parsed.data] : [];
+  });
+  if (boxes.length !== layout.boxes.length || qrZones.length !== (layout.qrZones?.length ?? 0) || images.length !== (layout.images?.length ?? 0)) return null;
+  return { boxes, qrZones, images } as EventLayout;
 }
 
 export function readIssuedDesign(input: unknown): IssuedEventDesign | null {
@@ -168,7 +144,7 @@ export function readIssuedDesign(input: unknown): IssuedEventDesign | null {
   if (!previewIsR2) {
     if (previewImageData.length > MAX_PREVIEW_DATA_LENGTH) return null;
     const parsedPreview = parseImageDataUrl(previewImageData);
-    if (!parsedPreview || !matchesImageDimensions(parsedPreview.dimensions, previewWidth, previewHeight)) {
+    if (!matchesImageDimensions(parsedPreview?.dimensions, previewWidth, previewHeight)) {
       return null;
     }
   }

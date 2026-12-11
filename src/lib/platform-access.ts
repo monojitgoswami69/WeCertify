@@ -8,6 +8,11 @@ import type { PlatformPermissions, PlatformRole } from './access-role';
 export type { PlatformRole } from './access-role';
 export type ManagedRole = Exclude<PlatformRole, 'super_admin'>;
 
+function moderationContext(actorId: string) {
+  return db.execute(sql`select set_config('wecertify.notice_origin', ${env.NEXT_PUBLIC_APP_URL}, true),
+    set_config('wecertify.actor_id', ${actorId}, true)`);
+}
+
 export async function getPlatformPermissions(email: string): Promise<PlatformPermissions | null> {
   const normalized = email.trim().toLowerCase();
   const [row] = await db
@@ -55,28 +60,28 @@ export async function addToPlatformAccess(
   actor: { userId: string; role: PlatformRole }
 ): Promise<boolean> {
   if (email === env.ADMIN_EMAIL || (role === 'admin' && actor.role !== 'super_admin')) return false;
-  const rows = await db.insert(platformAccess).values({ email, role, addedBy: actor.userId })
+  const [, rows] = await db.batch([moderationContext(actor.userId), db.insert(platformAccess).values({ email, role, addedBy: actor.userId })
     .onConflictDoUpdate({
       target: platformAccess.email,
       set: { role, addedBy: actor.userId, updatedAt: new Date() },
       setWhere: actor.role === 'super_admin' ? undefined : ne(platformAccess.role, 'admin'),
     })
-    .returning({ email: platformAccess.email });
+    .returning({ email: platformAccess.email })]);
   return rows.length > 0;
 }
 
-export async function updateMailLimits(email: string, limits: MailLimits): Promise<boolean> {
+export async function updateMailLimits(email: string, limits: MailLimits, actorId: string): Promise<boolean> {
   if (email === env.ADMIN_EMAIL) await ensureSuperAdminRow();
-  const rows = await db.update(platformAccess).set({ ...limits, updatedAt: new Date() })
+  const [,rows] = await db.batch([moderationContext(actorId), db.update(platformAccess).set({ ...limits, updatedAt: new Date() })
     .where(eq(platformAccess.email, email))
-    .returning({ email: platformAccess.email });
+    .returning({ email: platformAccess.email })]);
   return rows.length > 0;
 }
 
 export async function updateIssuanceAccess(
   email: string,
   canIssueCertificates: boolean,
-  callerRole: Exclude<PlatformRole, 'user'>
+  callerRole: Exclude<PlatformRole, 'user'>, actorId: string
 ): Promise<boolean> {
   if (email === env.ADMIN_EMAIL) {
     if (callerRole !== 'super_admin') return false;
@@ -86,19 +91,19 @@ export async function updateIssuanceAccess(
     eq(platformAccess.email, email),
     callerRole === 'super_admin' ? undefined : ne(platformAccess.role, 'admin')
   );
-  const rows = await db.update(platformAccess).set({ canIssueCertificates, updatedAt: new Date() })
+  const [, rows] = await db.batch([moderationContext(actorId), db.update(platformAccess).set({ canIssueCertificates, updatedAt: new Date() })
     .where(target)
-    .returning({ email: platformAccess.email });
+    .returning({ email: platformAccess.email })]);
   return rows.length > 0;
 }
 
-export async function removeFromPlatformAccess(email: string, callerRole: PlatformRole): Promise<boolean> {
+export async function removeFromPlatformAccess(email: string, callerRole: PlatformRole, actorId: string): Promise<boolean> {
   if (email === env.ADMIN_EMAIL) return false;
   const canRemove = and(
     eq(platformAccess.email, email),
     callerRole === 'super_admin' ? undefined : ne(platformAccess.role, 'admin')
   );
-  const result = await db.execute(sql`
+  const [, result] = await db.batch([moderationContext(actorId), db.execute(sql`
     WITH removed AS (
       DELETE FROM platform_access WHERE ${canRemove} RETURNING email
     ), revoked AS (
@@ -106,6 +111,6 @@ export async function removeFromPlatformAccess(email: string, callerRole: Platfo
       FROM removed WHERE users.email = removed.email RETURNING users.id
     )
     SELECT EXISTS (SELECT 1 FROM removed) AS removed
-  `);
+  `)]);
   return result.rows[0]?.removed === true;
 }

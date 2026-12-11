@@ -5,10 +5,11 @@ import { preconnect, preload } from 'react-dom';
 import { VerifyClient } from './VerifyClient';
 import { SESSION_COOKIE_NAME, readSession } from '@/lib/server-auth';
 import { checkVerificationRateLimit, resolveCertificateVerification } from '@/lib/verify-service';
+import { env } from '@/lib/env';
 
 export const metadata: Metadata = {
   title: 'Certificate Verification | WeCertify Registry',
-  description: 'Authenticate and inspect the official cryptographic record of this issued credential.',
+  description: 'Check this certificate’s issuer and current status in the WeCertify registry.',
   robots: { index: false },
 };
 
@@ -36,7 +37,7 @@ export default async function VerifyPage({
     }
   }
 
-  const issuedBy = process.env.ISSUED_BY || process.env.NEXT_PUBLIC_ISSUED_BY || 'WeCertify';
+  const issuedBy = env.ISSUED_BY || env.NEXT_PUBLIC_ISSUED_BY || 'WeCertify';
 
   return (
     <div className="min-h-screen bg-[#FBFAF5] relative flex flex-col items-center justify-center text-slate-900 selection:bg-emerald-100 selection:text-emerald-900 px-4 sm:px-6 py-10 sm:py-12 overflow-x-hidden">

@@ -6,6 +6,9 @@
  */
 
 import { env } from './env';
+import { createHmac } from 'node:crypto';
+import { sql } from 'drizzle-orm';
+import { db } from './db';
 
 interface WindowState {
   count: number;
@@ -57,6 +60,29 @@ export function checkRateLimit(
 
   state.count += 1;
   return { allowed: true, retryAfterSec: 0 };
+}
+
+let nextCleanup = 0;
+
+/** Keep inexpensive local rejection ahead of the shared admission counter. */
+export async function checkFleetRateLimit(key: string, limit: number, windowMs: number) {
+  const local = checkRateLimit(key, limit, windowMs);
+  if (!local.allowed || !env.DATABASE_URL) return { ...local, unavailable: false };
+  const bucket = createHmac('sha256', env.JWT_SECRET || 'development').update(`rate:v1:${key}`).digest('hex');
+  try {
+    if (Date.now() >= nextCleanup) {
+      nextCleanup = Date.now() + 60_000;
+      await db.execute(sql`delete from request_windows where key in
+        (select key from request_windows where expires_at <= now() order by expires_at limit 512 for update skip locked)`);
+    }
+    const {rows:[row]} = await db.execute<{ used:number; wait:number }>(sql`
+      insert into request_windows(key, used, expires_at) values (${bucket},1,now()+${windowMs}::int*interval '1 millisecond')
+      on conflict(key) do update set
+        used=case when request_windows.expires_at<=now() then 1 else least(${limit+1},request_windows.used+1) end,
+        expires_at=case when request_windows.expires_at<=now() then excluded.expires_at else request_windows.expires_at end
+      returning used,greatest(1,ceil(extract(epoch from expires_at-now())))::int as wait`);
+    return { allowed: row.used <= limit, retryAfterSec: Number(row.wait), unavailable: false };
+  } catch { return { allowed: false, retryAfterSec: 5, unavailable: true }; }
 }
 
 /**

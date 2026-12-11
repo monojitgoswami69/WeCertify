@@ -35,8 +35,8 @@ describe('computeExportScale QR policy', () => {
   });
 
   it('still supersamples a low-resolution template that includes a QR', () => {
-    expect(computeExportScale(842, 595, { hasQr: true })).toBe(3);
-    expect(computeExportScale(1740, 1740, { hasQr: true })).toBe(2);
+    expect(computeExportScale(842, 595, { hasQr: true })).toBe(2400 / 842);
+    expect(computeExportScale(1740, 1740, { hasQr: true })).toBe(2400 / 1740);
     expect(computeExportScale(3508, 2480, { hasQr: true })).toBe(1);
   });
 });

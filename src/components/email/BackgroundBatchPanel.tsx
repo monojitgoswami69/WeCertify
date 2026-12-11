@@ -7,24 +7,22 @@ import {
   fetchBatchStatus,
   fetchEventMailBatchStatus,
   fetchEventMailFormat,
-  startBatchAuthorization,
   type BackgroundMailBatchSummary,
 } from '../../lib/api-client';
 import type { EmailSettings } from '../../types';
 import { issuedMailFormats } from '../../lib/mail-preferences';
-import { type MailAttachmentOption } from '../../lib/mail-formats';
+import { authorizeInWindow, reserveBatchOAuthWindow } from '../../lib/batch-oauth-window';
+import { attachmentOptionAllows, type MailAttachmentOption } from '../../lib/mail-formats';
 
 function legalMailPreferences(
   preferences: EmailSettings | null | undefined,
-  option: MailAttachmentOption | null
+  option: MailAttachmentOption | null, choice: '' | 'pdf' | 'png'
 ): EmailSettings | undefined {
   if (!preferences) return undefined;
-  if (!option || option === 'both') return preferences;
-  if (option === 'pdf-only' || option === 'either') {
-    return { ...preferences, attachPdf: true, attachPng: false, attachJpg: false };
-  }
-  if (option === 'png-only') return { ...preferences, attachPdf: false, attachPng: true, attachJpg: false };
-  return preferences;
+  if (!option || attachmentOptionAllows(option, issuedMailFormats(preferences))) return preferences;
+  if (!choice) return undefined;
+  const selected = { ...preferences, attachPdf: choice === 'pdf', attachPng: choice === 'png', attachJpg: false };
+  return attachmentOptionAllows(option, selected) ? selected : undefined;
 }
 
 function mailOptionLabel(option: MailAttachmentOption): string {
@@ -56,51 +54,16 @@ const STATUS_LABELS: Record<BackgroundMailBatchSummary['status'], string> = {
   failed: 'Background batch failed',
 };
 
-function waitForOAuthCallback(popup: Window, targetBatchId: string, authUrl: string): Promise<'authorized' | 'error' | 'timeout'> {
-  return new Promise((resolve, reject) => {
-    const channel = typeof BroadcastChannel === 'function'
-      ? new BroadcastChannel('wecertify-worker-oauth') : null;
-    const cleanup = () => {
-      window.removeEventListener('message', onMessage);
-      clearTimeout(timeout);
-      channel?.close();
-    };
-    const onMessage = (event: MessageEvent) => {
-      if (event.origin !== window.location.origin || event.source !== popup) return;
-      if (event.data?.type !== 'wecertify-worker-oauth') return;
-      if (event.data.batchId === targetBatchId && event.data.status === 'authorized') finish('authorized');
-      if (event.data.status === 'error') finish('error');
-    };
-    const finish = (status: 'authorized' | 'error' | 'timeout') => {
-      cleanup();
-      resolve(status);
-    };
-    channel?.addEventListener('message', (event) => {
-      if (event.data?.batchId === targetBatchId && event.data?.status === 'authorized') finish('authorized');
-    });
-    const timeout = setTimeout(() => finish('timeout'), 45_000);
-    window.addEventListener('message', onMessage);
-    try {
-      popup.location.replace(authUrl);
-    } catch (error) {
-      cleanup();
-      reject(error);
-    }
-  });
-}
-
-function reserveOAuthWindow() {
-  return window.open('about:blank', '_blank', 'width=540,height=680,menubar=no,toolbar=no,status=no');
-}
-
 export function BackgroundBatchPanel({
   eventId,
   eligibleCertificateIds,
+  eligibleCount = eligibleCertificateIds?.length ?? 0,
   mailPreferences,
   onBatchProgress,
 }: {
   eventId: string | null;
-  eligibleCertificateIds: string[];
+  eligibleCertificateIds?: string[];
+  eligibleCount?: number;
   mailPreferences?: EmailSettings | null;
   onBatchProgress?: () => void | Promise<void>;
 }) {
@@ -110,6 +73,7 @@ export function BackgroundBatchPanel({
   const [error, setError] = useState('');
   const [pollError, setPollError] = useState(false);
   const [mailOption, setMailOption] = useState<MailAttachmentOption | null>(null);
+  const [choice, setChoice] = useState<'' | 'pdf' | 'png'>('');
   const notifyProgress = useEffectEvent(async () => { await onBatchProgress?.(); });
 
   const refresh = useCallback(
@@ -131,7 +95,10 @@ export function BackgroundBatchPanel({
     let timer: ReturnType<typeof setTimeout> | undefined;
     const load = () => {
       void refresh(controller.signal).catch(() => {
-        if (!controller.signal.aborted) timer = setTimeout(load, 5_000);
+        if (!controller.signal.aborted) {
+          setPollError(true);
+          timer = setTimeout(load, 5_000);
+        }
       });
     };
     load();
@@ -142,9 +109,10 @@ export function BackgroundBatchPanel({
   }, [eventId, refresh]);
 
   useEffect(() => {
-    if (!eventId) return;
+    if (!eventId || !enabled) return;
     const controller = new AbortController();
     setMailOption(null);
+    setChoice('');
     void fetchEventMailFormat(eventId, controller.signal)
       .then((measured) => {
         if (!controller.signal.aborted) setMailOption(measured.option);
@@ -153,7 +121,7 @@ export function BackgroundBatchPanel({
         if (!controller.signal.aborted) setMailOption(null);
       });
     return () => controller.abort();
-  }, [eventId]);
+  }, [eventId, enabled]);
 
   useEffect(() => {
     if (!batch || !ACTIVE_STATUSES.has(batch.status)) return;
@@ -165,7 +133,7 @@ export function BackgroundBatchPanel({
           if (controller.signal.aborted) return;
           setBatch(next);
           setPollError(false);
-          if (next.counts.accepted !== batch.counts.accepted || next.status !== batch.status) {
+          if (next.status !== batch.status) {
             await notifyProgress();
           }
         })
@@ -182,7 +150,7 @@ export function BackgroundBatchPanel({
     };
   }, [batch]);
 
-  if (!enabled || !eventId) return null;
+  if (!enabled || !eventId) return pollError ? <p role="status" className="text-xs text-amber-800">Background delivery status is temporarily unavailable.</p> : null;
 
   const hasActiveBatch = Boolean(batch && ACTIVE_STATUSES.has(batch.status));
   const coolingDown = batch?.status === 'paused_rate_limit' && Boolean(batch.resumeAfter)
@@ -190,16 +158,12 @@ export function BackgroundBatchPanel({
   const needsAuth = batch?.status === 'awaiting_auth' || batch?.status === 'paused_auth' ||
     (batch?.status === 'paused_rate_limit' && !coolingDown);
   const { attachPdf, attachPng } = issuedMailFormats(mailPreferences);
-  const canEnqueue = !hasActiveBatch && eligibleCertificateIds.length > 0 && Boolean(mailPreferences && (attachPdf || attachPng)) && mailOption !== 'none';
+  const selected = legalMailPreferences(mailPreferences, mailOption, choice);
+  const canEnqueue = !hasActiveBatch && eligibleCount > 0 && Boolean(selected && (attachPdf || attachPng)) && mailOption !== 'none';
 
   async function authorizeBatch(targetBatchId: string, popup: Window | null) {
     try {
-      const { authUrl } = await startBatchAuthorization(targetBatchId);
-      if (!popup || popup.closed) {
-        window.location.assign(authUrl);
-        return;
-      }
-      const result = await waitForOAuthCallback(popup, targetBatchId, authUrl);
+      const result = await authorizeInWindow(targetBatchId, popup);
       const latest = await refresh();
       if (result === 'error') setError('Gmail authorization was not completed. Check the Google window and try again.');
       if (result === 'timeout' && latest?.id === targetBatchId && latest.status === 'awaiting_auth') {
@@ -213,14 +177,14 @@ export function BackgroundBatchPanel({
 
   async function handleStartBackground() {
     if (!eventId || busy || !canEnqueue) return;
-    const popup = reserveOAuthWindow();
+    const popup = reserveBatchOAuthWindow();
     setError('');
     setBusy(true);
     try {
       const { batch: created } = await enqueueBackgroundMailBatch({
         eventId,
         certificateIds: eligibleCertificateIds,
-        mailPreferences: legalMailPreferences(mailPreferences, mailOption),
+        mailPreferences: selected,
       });
       setBatch(created);
       if (created.status === 'awaiting_auth' || created.status === 'paused_auth') {
@@ -231,6 +195,7 @@ export function BackgroundBatchPanel({
     } catch (err) {
       popup?.close();
       setError(err instanceof Error ? err.message : 'Could not start background mailing.');
+      await refresh().catch(() => setPollError(true));
     } finally {
       setBusy(false);
     }
@@ -238,7 +203,7 @@ export function BackgroundBatchPanel({
 
   async function handleAuthorize() {
     if (!batch || busy) return;
-    const popup = reserveOAuthWindow();
+    const popup = reserveBatchOAuthWindow();
     setError('');
     setBusy(true);
     try {
@@ -276,7 +241,7 @@ export function BackgroundBatchPanel({
             onClick={() => void handleStartBackground()}
             className="text-xs font-semibold underline underline-offset-4 text-slate-900 disabled:opacity-40 cursor-pointer"
           >
-            {busy ? 'Starting…' : `Run in background (${eligibleCertificateIds.length})`}
+            {busy ? 'Starting…' : `Run in background (up to ${Math.min(2000, eligibleCount)})`}
           </button>
         )}
       </div>
@@ -285,17 +250,23 @@ export function BackgroundBatchPanel({
         Delivery continues after you close this tab. We’ll ask you to reconnect Gmail if your authorization expires.
       </p>
       {mailOption && mailOption !== 'both' && (
-        <p className="text-xs text-stone-700">{mailOptionLabel(mailOption)}</p>
+        <p className="text-xs text-stone-700">Sample estimate: {mailOptionLabel(mailOption)} Each attachment is checked at send time.</p>
       )}
 
       {error && <p role="alert" className="text-xs text-red-700">{error}</p>}
+      {mailOption && mailOption !== 'none' && !hasActiveBatch && !attachmentOptionAllows(mailOption, { attachPdf, attachPng }) &&
+        <label className="block text-xs">Attachment for this batch <select value={choice} onChange={e => setChoice(e.target.value as typeof choice)}>
+          <option value="">Choose a format</option>
+          {mailOption !== 'png-only' && <option value="pdf">PDF</option>}
+          {mailOption !== 'pdf-only' && <option value="png">PNG</option>}
+        </select></label>}
       {pollError && <p role="status" className="text-xs text-amber-800">Delivery status is temporarily unavailable. Checking again…</p>}
 
       {batch && (
         <div className="border-t border-stone-200/70 pt-2 space-y-1.5 text-xs">
           <p role="status" className="font-semibold text-slate-800">{STATUS_LABELS[batch.status]}</p>
           <p className="text-stone-700">
-            {batch.counts.accepted} / {batch.totalItems} accepted by Gmail
+            This batch: {batch.counts.accepted} / {batch.totalItems} accepted by Gmail
             {batch.counts.queued + batch.counts.rendering + batch.counts.sending > 0
               ? ` · ${batch.counts.queued + batch.counts.rendering + batch.counts.sending} remaining`
               : ''}

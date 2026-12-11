@@ -12,6 +12,11 @@ import { AccessManagement, type AccessRow } from './AccessManagement';
 import { AdminOverview, type AccountRow, type Overview } from './AdminOverview';
 
 export default function AdminClient() {
+  const owner = useAuthStore(state => state.user?.userId);
+  return <AdminConsole key={owner ?? 'signed-out'} />;
+}
+
+function AdminConsole() {
   const router = useRouter();
   const { isAuthenticated, isLoading: authLoading, user, initialize, checkAuth } = useAuthStore();
 
@@ -20,21 +25,24 @@ export default function AdminClient() {
   const [forbidden, setForbidden] = useState(false);
   const [overview, setOverview] = useState<Overview | null>(null);
   const [accounts, setAccounts] = useState<AccountRow[] | null>(null);
+  const [page, setPage] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
   const [access, setAccess] = useState<AccessRow[] | null>(null);
   const [callerRole, setCallerRole] = useState<'admin' | 'super_admin'>('admin');
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
 
-  const loadAll = useCallback(async () => {
+  const loadAll = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
     setMessage(null);
     try {
       const [overviewResponse, accountsResponse, accessResponse] = await Promise.all([
-        apiFetch('/api/admin/overview'),
-        apiFetch('/api/admin/accounts'),
-        apiFetch('/api/admin/access'),
+        tab === 'overview' ? apiFetch('/api/admin/overview', {signal}) : null,
+        tab === 'overview' ? apiFetch(`/api/admin/accounts?page=${page}`, {signal}) : null,
+        tab === 'access' ? apiFetch('/api/admin/access', {signal}) : null,
       ]);
-      const responses = [overviewResponse, accountsResponse, accessResponse];
+      if (signal?.aborted) return;
+      const responses = [overviewResponse, accountsResponse, accessResponse].filter((r): r is Response => r !== null);
       if (responses.some((response) => response.status === 403)) {
         setForbidden(true);
         setOverview(null);
@@ -43,9 +51,14 @@ export default function AdminClient() {
         return;
       }
       setForbidden(false);
-      if (overviewResponse.ok) setOverview((await overviewResponse.json()).overview);
-      if (accountsResponse.ok) setAccounts((await accountsResponse.json()).accounts);
-      if (accessResponse.ok) {
+      if (overviewResponse?.ok) setOverview((await overviewResponse.json()).overview);
+      if (accountsResponse?.ok) {
+        const data = await accountsResponse.json();
+        if (signal?.aborted) return;
+        setAccounts(data.accounts);
+        setHasMore(data.hasMore === true);
+      }
+      if (accessResponse?.ok) {
         const data = await accessResponse.json();
         setAccess(data.access);
         setCallerRole(data.callerRole);
@@ -54,18 +67,25 @@ export default function AdminClient() {
         throw new Error('Some admin data could not be loaded. Try refreshing.');
       }
     } catch (error) {
-      setMessage({ ok: false, text: error instanceof Error ? error.message : 'Could not load admin data' });
+      if (!signal?.aborted) setMessage({ ok: false, text: error instanceof Error ? error.message : 'Could not load admin data' });
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
-  }, []);
+  }, [tab,page]);
 
-  useEffect(() => { initialize(); }, [initialize]);
+  useEffect(() => {
+    initialize();
+    const refreshIdentity = () => { void checkAuth(); };
+    window.addEventListener('focus', refreshIdentity);
+    return () => window.removeEventListener('focus', refreshIdentity);
+  }, [initialize, checkAuth]);
 
   useEffect(() => {
     if (authLoading) return;
-    if (isAuthenticated) void loadAll();
+    const controller = new AbortController();
+    if (isAuthenticated) void loadAll(controller.signal);
     else router.replace('/login');
+    return () => controller.abort();
   }, [authLoading, isAuthenticated, router, loadAll]);
 
   async function updateAccess(
@@ -202,6 +222,9 @@ export default function AdminClient() {
                 </div>
               )}
               {tab === 'overview' && !unavailable && <AdminOverview overview={overview} accounts={accounts} />}
+              {tab === 'overview' && (page > 0 || hasMore) && <nav aria-label="Account pages" className="mt-4 flex gap-4 text-sm">
+                <button disabled={!page || loading} onClick={() => setPage(p => p-1)}>Previous</button><span>Page {page+1}</span>
+                <button disabled={!hasMore || loading} onClick={() => setPage(p => p+1)}>Next</button></nav>}
             </div>
           </>
         )}

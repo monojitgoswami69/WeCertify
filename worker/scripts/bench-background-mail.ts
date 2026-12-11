@@ -32,7 +32,8 @@ function configureNeonEndpoint(endpoint: string) {
   }
 }
 
-const RECIPIENTS = 800;
+const RECIPIENTS = Number(process.env.BENCH_RECIPIENTS ?? 800);
+if (!Number.isSafeInteger(RECIPIENTS) || RECIPIENTS < 1 || RECIPIENTS > 2000) throw new Error('BENCH_RECIPIENTS must be between 1 and 2000.');
 const TEMPLATE_W = 2000;
 const TEMPLATE_H = 1414;
 const HANDOFF_KEY = 'ab'.repeat(32);
@@ -285,12 +286,6 @@ async function main() {
   });
   const state = new URL(auth.authUrl).searchParams.get('state');
   if (!state) throw new Error('Authorization URL did not include state.');
-  await completeBatchOAuthCallback({
-    user: issuer,
-    state,
-    code: `bench-code-${crypto.randomBytes(8).toString('hex')}`,
-    bindingCookie: auth.bindingCookie,
-  });
 
   const gmail = {
     calls: 0,
@@ -312,6 +307,7 @@ async function main() {
           res.writeHead(200, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({
             access_token: 'bench-access-token',
+            refresh_token: 'bench-refresh-token',
             expires_in: 3600,
             scope: 'https://www.googleapis.com/auth/gmail.send',
             token_type: 'Bearer',
@@ -375,6 +371,10 @@ async function main() {
   await once(stub, 'listening');
   const stubPort = (stub.address() as { port: number }).port;
   const simBase = `http://127.0.0.1:${stubPort}`;
+  process.env.NODE_ENV = 'test';
+  process.env.WORKER_OAUTH_TOKEN_URL = `${simBase}/oauth/token`;
+  process.env.WORKER_OAUTH_USERINFO_URL = `${simBase}/oauth/userinfo`;
+  await completeBatchOAuthCallback({ user: issuer, state, code: 'bench-code', bindingCookie: auth.bindingCookie });
 
   const worker = createWorkerDbPool(roleUrl.href);
   const env = loadWorkerEnv({

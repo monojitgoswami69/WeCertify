@@ -28,6 +28,7 @@ export const users = pgTable(
     name: text('name').notNull(),
     issuedByName: text('issued_by_name'),
     picture: text('picture'),
+    googleSubject: text('google_subject').unique(),
     role: text('role').notNull().default('user'), // 'user' | 'admin'
     // Session tokens issued before this instant are rejected (logout-everywhere).
     sessionsValidAfter: timestamp('sessions_valid_after', { withTimezone: true }),
@@ -54,6 +55,7 @@ export const certificates = pgTable(
     eventName: text('event_name'),
     recordFingerprint: text('record_fingerprint'),
     recipientName: text('recipient_name').notNull(),
+    publicNameHidden: boolean('public_name_hidden').notNull().default(false),
     recipientEmail: text('recipient_email'),
     templateName: text('template_name'),
     status: text('status').notNull().default('issued'), // 'issued' | 'revoked' | 'static'
@@ -188,6 +190,7 @@ export const workspaceDrafts = pgTable('workspace_drafts', {
     .primaryKey()
     .references(() => users.id, { onDelete: 'cascade' }),
   state: jsonb('state').notNull(),
+  revision: uuid('revision').notNull().defaultRandom(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
@@ -248,6 +251,9 @@ export const mailBatches = pgTable(
     status: text('status').$type<MailBatchStatus>().notNull().default('awaiting_auth'),
     mailPreferences: jsonb('mail_preferences').$type<EmailSettings>().notNull(),
     totalItems: integer('total_items').notNull(),
+    intentHash: text('intent_hash'),
+    authorizationId: uuid('authorization_id'),
+    noticeOrigin: text('notice_origin'),
     verificationOrigin: text('verification_origin'),
     leaseOwner: text('lease_owner'),
     leaseToken: uuid('lease_token'),
@@ -348,6 +354,8 @@ export const mailBatchOauthHandoffs = pgTable(
   (table) => [
     uniqueIndex('mail_batch_oauth_handoffs_state_idx').on(table.stateHash),
     index('mail_batch_oauth_handoffs_batch_idx').on(table.batchId, table.createdAt.desc().nullsFirst()),
+    index('mail_batch_oauth_handoffs_expiring_idx').on(table.expiresAt).where(sql`${table.encryptedVerifier} is not null or ${table.encryptedCode} is not null or ${table.encryptedRefreshToken} is not null`),
+    index('mail_handoff_retention_idx').on(table.expiresAt),
   ]
 );
 
@@ -371,12 +379,28 @@ export const platformNotices = pgTable(
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
-    check('platform_notices_status_check', sql`${table.status} in ('queued', 'sent')`),
+    check('platform_notices_status_check', sql`${table.status} in ('queued', 'sent', 'held')`),
     index('platform_notices_due_idx').on(table.status, table.nextAttemptAt),
+    index('platform_notices_sent_idx').on(table.sentAt).where(sql`${table.status}='sent'`),
   ]
 );
 
 export type UserRow = typeof users.$inferSelect;
+export const moderationAudit = pgTable('moderation_audit', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  actorId: uuid('actor_id').notNull(),
+  action: text('action').notNull(),
+  subjectHash: text('subject_hash').notNull(),
+  before: jsonb('before'),
+  after: jsonb('after'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const requestWindows = pgTable('request_windows', {
+  key: text('key').primaryKey(),
+  used: integer('used').notNull(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+}, table => [index('request_windows_expiry_idx').on(table.expiresAt)]);
 export type CertificateRow = typeof certificates.$inferSelect;
 export type TemplateRow = typeof templates.$inferSelect;
 export type EventRow = typeof events.$inferSelect;

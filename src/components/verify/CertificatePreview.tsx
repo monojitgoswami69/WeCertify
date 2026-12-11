@@ -1,10 +1,11 @@
 'use client';
+import { dialogFocus } from '../ui/dialog-focus';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronDown, Download, FileText, Image as ImageIcon, Loader2, X } from 'lucide-react';
 import { buildVerifyUrlFor } from '@/lib/verification-links';
 import { collectFontFaces } from '@/lib/font-face';
-import { ensureFontsLoaded } from '@/lib/font-loader';
+import { requireFontsLoaded } from '@/lib/font-loader';
 import { downloadBlob, sanitizeFilename } from '@/lib/utils';
 import type { ImageElement, QrZone, TextBox } from '@/types';
 
@@ -74,6 +75,7 @@ export function CertificatePreview({
   const [busyFormat, setBusyFormat] = useState<DownloadFormat | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [problem, setProblem] = useState('');
 
   const templateImageRef = useRef<HTMLImageElement | null>(null);
   const fullTemplateImageRef = useRef<HTMLImageElement | null>(null);
@@ -114,8 +116,7 @@ export function CertificatePreview({
           asset.status !== 'ok' ||
           !templateSrc ||
           !asset.layoutConfig ||
-          !Array.isArray(asset.layoutConfig.boxes) ||
-          asset.layoutConfig.boxes.length === 0
+          !Array.isArray(asset.layoutConfig.boxes)
         ) {
           setPhase('unavailable');
           onAvailabilityChange?.(false);
@@ -128,12 +129,14 @@ export function CertificatePreview({
         isPreviewRef.current = Boolean(asset.template?.isPreview);
 
         const boxes = asset.layoutConfig.boxes ?? [];
-        const fontFaces = collectFontFaces(boxes, asset.layoutConfig.defaultFont ? [asset.layoutConfig.defaultFont] : []);
+        const fontFaces = collectFontFaces(boxes);
+        const samples = new Map<string, string>();
+        for (const box of boxes) samples.set(box.fontFamily, (samples.get(box.fontFamily) ?? '') + (box.kind === 'static' ? box.staticText ?? '' : fieldsRef.current[box.field] ?? ''));
 
         // Decode template image (served via CDN binary URL), load fonts, and load rendering code concurrently.
         const [img, , engine] = await Promise.all([
           decodeImageSrc(templateSrc),
-          fontFaces.length > 0 ? ensureFontsLoaded(fontFaces) : Promise.resolve(),
+          requireFontsLoaded(fontFaces, samples),
           import('@/lib/certificate-engine'),
         ]);
         if (cancelled) return;
@@ -171,7 +174,7 @@ export function CertificatePreview({
         console.warn('[CertificatePreview] unavailable:', err);
         if (!cancelled) {
           setPhase('unavailable');
-          onAvailabilityChange?.(false);
+          setProblem(err instanceof Error ? err.message : 'The certificate preview could not be rendered.');
         }
       }
     })();
@@ -257,7 +260,7 @@ export function CertificatePreview({
         if (!blob) throw new Error(`${format} render failed`);
         downloadBlob(blob, `${baseName}.${format}`);
       } catch (err) {
-        console.warn('[CertificatePreview] download failed:', err);
+        setProblem(err instanceof Error ? err.message : 'The download could not be prepared.');
       } finally {
         setBusyFormat(null);
       }
@@ -265,10 +268,11 @@ export function CertificatePreview({
     [busyFormat, phase, baseName, certificateId]
   );
 
-  if (phase === 'unavailable') return null;
+  if (phase === 'unavailable') return problem ? <p role="alert">{problem}</p> : null;
 
   return (
     <div className="w-full flex flex-col items-center lg:items-stretch">
+      {problem && <p role="alert">{problem}</p>}
       {/* Certificate sheet */}
       {phase === 'loading' && (
         <div
@@ -372,6 +376,7 @@ export function CertificatePreview({
           className="fixed inset-0 z-50 bg-stone-950/80 backdrop-blur-xs flex items-center justify-center p-4 sm:p-8 animate-fade-in cursor-zoom-out"
           onClick={() => setLightboxOpen(false)}
           role="dialog"
+          ref={dialogFocus}
           aria-modal="true"
           aria-label="Certificate full preview"
         >

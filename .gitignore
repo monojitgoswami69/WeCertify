@@ -32,8 +32,6 @@ lerna-debug.log*
 *.tsbuildinfo
 next-env.d.ts
 
-# generated build assets
-public/google-fonts.json
-
 # database snapshots & client data
 backups/
+certificate-templates/test-recipients.csv

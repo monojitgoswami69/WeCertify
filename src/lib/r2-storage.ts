@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { env } from './env';
 import { boundedBody, BodyTooLarge } from './bounded-body';
-import { extractImageDimensions, hasImageMagicBytes, isWithinImagePixelBudget, MAX_TEMPLATE_BYTES, type SupportedImageType } from './image-validation';
+import { extractImageDimensions, hasImageMagicBytes, isWithinImagePixelBudget, matchesImageDimensions, MAX_TEMPLATE_BYTES, type SupportedImageType } from './image-validation';
 
 export type TemplateUploadMime = 'image/png' | 'image/jpeg' | 'image/webp' | 'application/octet-stream';
 export type TemplateUploadKind = 'full' | 'preview' | 'mail-staging';
@@ -74,7 +74,9 @@ function r2TemplateKey(value: unknown, kind?: 'full' | 'preview'): string | null
 
   try {
     const parsed = new URL(value);
-    const expectedBase = new URL(baseUrl);
+    const matchedBase = [baseUrl, env.R2_PREVIOUS_PUBLIC_BASE_URL?.replace(/\/+$/, '')].find(base => base && value.startsWith(`${base}/`));
+    if (!matchedBase) return null;
+    const expectedBase = new URL(matchedBase);
     if (
       parsed.protocol !== 'https:' ||
       parsed.origin !== expectedBase.origin ||
@@ -91,10 +93,26 @@ function r2TemplateKey(value: unknown, kind?: 'full' | 'preview'): string | null
     const matches = kind === 'preview' ? R2_PREVIEW_PATH_RE.test(relPath)
       : kind === 'full' ? R2_FULL_PATH_RE.test(relPath)
       : R2_FULL_PATH_RE.test(relPath) || R2_PREVIEW_PATH_RE.test(relPath);
-    return matches && value === `${baseUrl}${relPath}` ? relPath.slice(1) : null;
+    return matches && value === `${matchedBase}${relPath}` ? relPath.slice(1) : null;
   } catch {
     return null;
   }
+}
+
+export function browserArtworkUrl(value: string, privatePath: string) {
+  const key = extractR2TemplateKey(value);
+  return key ? env.R2_PRIVATE_READS ? privatePath : `${getR2PublicBaseUrl()}/${key}` : value;
+}
+
+export async function servePrivateArtwork(value: string) {
+  const key = extractR2TemplateKey(value);
+  if (!key || !isR2Configured()) return new Response(null, { status: 503 });
+  const response = await fetch(createSignedR2ObjectUrl('GET', key), { redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(20_000) });
+  if (!response.ok) { await response.body?.cancel(); return new Response(null, { status: response.status === 404 ? 404 : 502 }); }
+  return new Response(boundedBody(response, MAX_TEMPLATE_BYTES).body, { headers: {
+    'Content-Type': key.endsWith('.jpg') ? 'image/jpeg' : key.endsWith('.webp') ? 'image/webp' : 'image/png',
+    'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff',
+  } });
 }
 
 /** Check actual bytes before a newly uploaded object can become an issued design. */
@@ -123,9 +141,7 @@ export async function verifyR2Artwork(
     if (!hasImageMagicBytes(bytes, mime)) return null;
     const dimensions = extractImageDimensions(bytes, mime);
     if (!dimensions || !isWithinImagePixelBudget(dimensions.width, dimensions.height)) return null;
-    const exact = dimensions.width === width && dimensions.height === height;
-    const rotatedJpeg = mime === 'jpeg' && dimensions.width === height && dimensions.height === width;
-    if (!exact && !rotatedJpeg) return null;
+    if (!matchesImageDimensions(dimensions, width, height)) return null;
     return crypto.createHash('sha256').update(bytes).digest('hex');
   } catch (error) {
     if (error instanceof BodyTooLarge) return null;

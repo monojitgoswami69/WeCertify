@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { mutationAllowed, forbiddenCsrfResponse, unauthorizedResponse } from '../../../../../lib/server-auth';
+import { changedAccountResponse, mutationAllowed, forbiddenCsrfResponse, unauthorizedResponse } from '../../../../../lib/server-auth';
 import { getAuthenticatedUser } from '../../../../../lib/accounts';
 import { requireIssuer } from '../../../../../lib/issuer-auth';
 import {
@@ -97,6 +97,8 @@ export async function DELETE(request: Request) {
     );
   }
   if (!user) return unauthorizedResponse();
+  const changed = changedAccountResponse(request, user.userId);
+  if (changed) return changed;
 
   const token = await clearGoogleCredentials(user);
   if (token) {

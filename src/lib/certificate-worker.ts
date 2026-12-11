@@ -16,7 +16,8 @@ import { ensureSvgDataUriDimensions } from './qr-renderer';
 import { paintCertificate, type QrPlacement } from './certificate-paint';
 import { getFontFamilyCSS } from './font-loader';
 import { clearTextMeasurements } from './certificate-text';
-import { computeExportScale, EXPORT_JPEG_QUALITY, PDF_MAX_PNG_BYTES } from './export-scale';
+import { collectFontFaces, fontRenderFamily, isGenericFontFamily } from './font-face';
+import { computeExportScale, EXPORT_JPEG_QUALITY, PDF_MAX_PNG_BYTES, pdfPagePixels } from './export-scale';
 
 export type OutputFormat = 'png' | 'jpg' | 'pdf';
 export type { QrPlacement } from './certificate-paint';
@@ -38,6 +39,7 @@ export interface WorkerFontData {
   buffer: ArrayBuffer;
   weight?: string;
   style?: string;
+  unicodeRange?: string;
 }
 
 export interface InitMessage {
@@ -110,10 +112,11 @@ async function buildPdfFromImage(
     throw new Error('Missing raster image for PDF generation');
   }
   const arrayBuffer = await imageBlob.arrayBuffer();
+  const page = pdfPagePixels(cachedTemplateWidth, cachedTemplateHeight);
   const pdf = new jsPDF({
     orientation: cachedPdfOrientation,
     unit: 'px',
-    format: [cachedTemplateWidth, cachedTemplateHeight],
+    format: page,
   });
 
   pdf.addImage(
@@ -121,8 +124,8 @@ async function buildPdfFromImage(
     usePng ? 'PNG' : 'JPEG',
     0,
     0,
-    cachedTemplateWidth,
-    cachedTemplateHeight,
+    page[0],
+    page[1],
     undefined,
     'FAST'
   );
@@ -293,6 +296,11 @@ self.onmessage = async (event: MessageEvent<InitMessage | GenerateBatchMessage>)
   if (message.type === 'init') {
     try {
       // 1. Load custom web fonts into worker's FontFaceSet
+      for (const face of collectFontFaces(message.boxes)) {
+        if (isGenericFontFamily(face.family)) continue;
+        const family = face.asset ? `WeCertify-${face.asset.sha256}` : face.family;
+        if (typeof FontFace === 'undefined' || !('fonts' in self) || !message.fonts?.some(font => font.family === family && Number(font.weight || 400) === face.weight && (font.style === 'italic') === face.italic)) throw new Error(`Font unavailable in browser worker: ${face.family}`);
+      }
       if (message.fonts && message.fonts.length > 0 && typeof FontFace !== 'undefined') {
         const fontSet = (self as unknown as { fonts?: FontFaceSet }).fonts;
         if (fontSet) {
@@ -301,6 +309,7 @@ self.onmessage = async (event: MessageEvent<InitMessage | GenerateBatchMessage>)
               const fontFace = new FontFace(fontData.family, fontData.buffer, {
                 weight: fontData.weight || '400',
                 style: fontData.style || 'normal',
+                ...(fontData.unicodeRange ? { unicodeRange:fontData.unicodeRange } : {}),
               });
               // Explicitly load the individual font with a 3s timeout guard.
               // CRITICAL: NEVER await `fontSet.ready` in Web Workers — in Chromium and WebKit,
@@ -313,8 +322,8 @@ self.onmessage = async (event: MessageEvent<InitMessage | GenerateBatchMessage>)
                 ),
               ]);
               fontSet.add(loadedFace);
-            } catch (fontErr) {
-              console.warn(`[Worker] Failed to load font ${fontData.family}:`, fontErr);
+            } catch {
+              throw new Error(`Cannot decode the saved font ${fontData.family}.`);
             }
           }
         }
@@ -363,7 +372,7 @@ self.onmessage = async (event: MessageEvent<InitMessage | GenerateBatchMessage>)
           const bitmap = await createImageBitmap(blob);
           cachedImageElements.push({ el, image: bitmap });
         } catch {
-          cachedImageElements.push({ el, image: null });
+          throw new Error('Could not decode a saved certificate image in this browser worker.');
         }
       }
 
@@ -377,14 +386,14 @@ self.onmessage = async (event: MessageEvent<InitMessage | GenerateBatchMessage>)
             const bitmap = await createImageBitmap(blob);
             cachedLogoBitmaps.set(zone.style.logo, bitmap);
           } catch {
-            // Silently fallback if logo fails to decode
+            throw new Error('Could not decode a saved QR logo in this browser worker.');
           }
         }
       }
 
       cachedBoxRenderInfo = message.boxes
         .filter((box) => box.field || box.kind === 'static')
-        .map((box) => ({ box, fontBase: getFontFamilyCSS(box.fontFamily) }));
+        .map((box) => ({ box, fontBase: getFontFamilyCSS(fontRenderFamily(box)) }));
 
       const canvasWidth = Math.max(1, Math.floor(cachedTemplateWidth * cachedExportScale));
       const canvasHeight = Math.max(1, Math.floor(cachedTemplateHeight * cachedExportScale));

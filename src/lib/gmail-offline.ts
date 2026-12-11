@@ -1,3 +1,5 @@
+import { env, googleClientId } from './env';
+
 export const GMAIL_SEND_SCOPE = 'https://www.googleapis.com/auth/gmail.send';
 export const GMAIL_REFRESH_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -10,16 +12,16 @@ export interface GmailTokenEndpoints {
 
 export function gmailTokenEndpoints(): GmailTokenEndpoints {
   return {
-    tokenUrl: process.env.WORKER_OAUTH_TOKEN_URL || 'https://oauth2.googleapis.com/token',
-    userinfoUrl: process.env.WORKER_OAUTH_USERINFO_URL || 'https://www.googleapis.com/oauth2/v3/userinfo',
-    clientId: process.env.GOOGLE_CLIENT_ID || process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID || '',
-    clientSecret: process.env.GOOGLE_CLIENT_SECRET || '',
+    tokenUrl: env.NODE_ENV !== 'production' && env.WORKER_OAUTH_TOKEN_URL || 'https://oauth2.googleapis.com/token',
+    userinfoUrl: env.NODE_ENV !== 'production' && env.WORKER_OAUTH_USERINFO_URL || 'https://www.googleapis.com/oauth2/v3/userinfo',
+    clientId: googleClientId(),
+    clientSecret: env.GOOGLE_CLIENT_SECRET ?? '',
   };
 }
 
 export type GmailGrantResult =
   | { ok: true; refreshToken: string; accessToken: string; expiresInSec: number }
-  | { ok: false; message: string };
+  | { ok: false; message: string; temporary?: boolean };
 
 async function readTokenResponse(response: Response): Promise<{
   accessToken: string;
@@ -109,7 +111,10 @@ export async function refreshOfflineAccess(params: GmailTokenEndpoints & {
     redirect: 'error',
     signal: AbortSignal.timeout(15_000),
   }).catch(() => null);
-  if (!response) return { ok: false, message: 'Could not refresh Gmail access. Re-authorize to resume.' };
+  if (!response || response.status >= 500 || response.status === 429 || response.status === 408) {
+    await response?.body?.cancel().catch(() => {});
+    return { ok: false, temporary: true, message: 'Google authorization is temporarily unavailable. The worker will retry.' };
+  }
   const token = await readTokenResponse(response);
   if (!token) return { ok: false, message: 'Gmail refresh grant is no longer valid. Re-authorize to resume.' };
   return {

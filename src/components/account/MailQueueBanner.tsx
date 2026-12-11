@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { apiFetch, startBatchAuthorization } from '../../lib/api-client';
+import { apiFetch } from '../../lib/api-client';
+import { authorizeInWindow, reserveBatchOAuthWindow } from '../../lib/batch-oauth-window';
 
 interface ActiveQueue {
   id: string;
@@ -13,58 +14,41 @@ interface ActiveQueue {
   totalItems: number;
 }
 
-function waitForOAuth(popup: Window, batchId: string): Promise<void> {
-  return new Promise((resolve) => {
-    const timeout = setTimeout(finish, 45_000);
-    const onMessage = (event: MessageEvent) => {
-      if (event.origin !== window.location.origin || event.source !== popup) return;
-      if (event.data?.type === 'wecertify-worker-oauth' && event.data.batchId === batchId) finish();
-    };
-    function finish() {
-      clearTimeout(timeout);
-      window.removeEventListener('message', onMessage);
-      resolve();
-    }
-    window.addEventListener('message', onMessage);
-  });
-}
-
 export function MailQueueBanner() {
   const searchParams = useSearchParams();
   const reauthId = searchParams.get('reauth');
   const [queues, setQueues] = useState<ActiveQueue[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState('');
+  const [unavailable, setUnavailable] = useState(false);
 
   const load = useCallback(async () => {
     const response = await apiFetch('/api/mail-batches/queue');
     const body = await response.json().catch(() => ({}));
-    if (response.ok) setQueues(body.queues ?? []);
+    if (!response.ok || !Array.isArray(body.queues)) throw new Error('Queue status unavailable.');
+    setQueues(body.queues);
+    setUnavailable(false);
   }, []);
 
   useEffect(() => {
-    const timer = setInterval(() => { void load().catch(() => {}); }, 10_000);
-    void load().catch(() => setQueues([]));
+    const refresh = () => { void load().catch(() => setUnavailable(true)); };
+    const timer = setInterval(refresh, 10_000);
+    refresh();
     return () => clearInterval(timer);
   }, [load]);
 
   const needsAuth = (queues ?? []).filter((queue) => queue.status === 'paused_auth' || queue.status === 'awaiting_auth');
   const focus = needsAuth.find((queue) => queue.id === reauthId) ?? needsAuth[0] ?? null;
-  const sending = (queues ?? []).filter((queue) => queue.status === 'running' || queue.status === 'queued' || queue.status === 'cancelling' || queue.status === 'paused_rate_limit');
+  const sending = (queues ?? []).filter((queue) => queue.status === 'running' || queue.status === 'queued' || queue.status === 'cancelling');
+  const cooling = queues?.find(q => q.status === 'paused_rate_limit');
 
   async function reauthorize(batchId: string) {
-    const popup = window.open('about:blank', '_blank', 'width=540,height=680');
+    const popup = reserveBatchOAuthWindow();
     setBusy(true);
     setNote('');
     try {
-      const { authUrl } = await startBatchAuthorization(batchId);
-      if (!popup) {
-        window.location.assign(authUrl);
-        return;
-      }
-      popup.location.replace(authUrl);
-      await waitForOAuth(popup, batchId);
-      popup.close();
+      const result = await authorizeInWindow(batchId, popup);
+      if (result === 'error') setNote('Gmail authorization was not completed. You can try again.');
       await load();
     } catch (error) {
       popup?.close();
@@ -74,6 +58,7 @@ export function MailQueueBanner() {
     }
   }
 
+  if (unavailable) return <p role="status" className="px-4 py-2 text-sm">Queue status is temporarily unavailable.</p>;
   if (queues === null) return null;
 
   return (
@@ -81,7 +66,7 @@ export function MailQueueBanner() {
       {focus ? (
         <p>
           <span className="font-semibold">{focus.eventName}</span>
-          {' '}is waiting in the queue because Gmail authorization expired.
+          {focus.status === 'awaiting_auth' ? ' is awaiting Gmail consent.' : ' needs Gmail authorization to resume.'}
           {' '}
           <button
             type="button"
@@ -89,10 +74,10 @@ export function MailQueueBanner() {
             onClick={() => void reauthorize(focus.id)}
             className="font-semibold underline underline-offset-4 disabled:opacity-40"
           >
-            {busy ? 'Opening Google…' : 'Authorize Gmail again'}
+            {busy ? 'Opening Google…' : focus.status === 'awaiting_auth' ? 'Authorize Gmail' : 'Authorize Gmail again'}
           </button>
         </p>
-      ) : sending.length > 0 ? (
+      ) : cooling ? <p>{cooling.eventName} is paused by Gmail limits. <a className="underline" href={`/dashboard?eventId=${cooling.eventId}`}>View delivery status</a></p> : sending.length > 0 ? (
         <p>
           {sending.length === 1 ? '1 background mail queue is active.' : `${sending.length} background mail queues are active.`}
           {' '}

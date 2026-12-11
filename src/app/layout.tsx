@@ -1,13 +1,13 @@
 import type { Metadata } from 'next';
-import { Inter, Jura } from 'next/font/google';
+import localFont from 'next/font/local';
 import { PUBLIC_APP_ORIGIN } from '../lib/verification-links';
 import './globals.css';
 
 // Self-hosted, subsetted UI fonts (no render-blocking Google CSS request, no
 // third-party font fetches). Certificate-content fonts load dynamically via
 // src/lib/font-loader.ts and are unaffected.
-const inter = Inter({ subsets: ['latin'], display: 'swap', variable: '--gf-inter' });
-const jura = Jura({ subsets: ['latin'], display: 'swap', variable: '--gf-jura' });
+const inter = localFont({ src: './fonts/inter-latin.woff2', weight: '100 900', display: 'swap', variable: '--gf-inter' });
+const jura = localFont({ src: './fonts/jura-latin.woff2', weight: '300 700', display: 'swap', variable: '--gf-jura' });
 
 export const metadata: Metadata = {
   metadataBase: new URL(PUBLIC_APP_ORIGIN),

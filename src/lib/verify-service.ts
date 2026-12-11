@@ -3,11 +3,11 @@ import { db } from './db';
 import { certificates, events, users } from '../db/schema';
 import { hashToken, isValidCertificateId } from './verification';
 import { getAuthenticatedUserFromSession } from './accounts';
-import { buildSignedTemplateAssetUrl, type TemplateAssetKind, type VerifiedSession } from './server-auth';
+import { buildSignedTemplateAssetUrl, templateImageDigestHex, type TemplateAssetKind, type VerifiedSession } from './server-auth';
 import { env, isDevelopment } from './env';
 import { log } from './logger';
 import { checkRateLimit, getClientIp } from './rate-limit';
-import { isAllowedR2TemplateUrl } from './r2-storage';
+import { isAllowedR2TemplateUrl, browserArtworkUrl } from './r2-storage';
 
 export function checkVerificationRateLimit(headers: Headers) {
   return checkRateLimit(`verify:${getClientIp({ headers })}`, isDevelopment() ? 300 : 60, 60_000);
@@ -83,6 +83,7 @@ export async function resolveCertificateVerification({
         userId: certificates.userId,
         status: certificates.status,
         recipientName: certificates.recipientName,
+        publicNameHidden: certificates.publicNameHidden,
         recipientEmail: certificates.recipientEmail,
         eventName: certificates.eventName,
         issuedAt: certificates.issuedAt,
@@ -105,7 +106,7 @@ export async function resolveCertificateVerification({
       .where(eq(certificates.tokenHash, tokenHash))
       .limit(1);
 
-    if (!cert || cert.status === 'static') {
+    if (!cert || !['issued', 'revoked'].includes(cert.status)) {
       return { payload: { status: 'not_found' }, httpStatus: 200 };
     }
 
@@ -165,8 +166,8 @@ export async function resolveCertificateVerification({
 
     const expired =
       cert.eventValidThrough !== null && cert.eventValidThrough.getTime() < Date.now();
-    const previewImageUrl = cert.directPreviewUrl && isAllowedR2TemplateUrl(cert.directPreviewUrl)
-      ? cert.directPreviewUrl
+    const previewImageUrl = cert.eventId && cert.previewKind && cert.directPreviewUrl && isAllowedR2TemplateUrl(cert.directPreviewUrl)
+      ? browserArtworkUrl(cert.directPreviewUrl, buildSignedTemplateAssetUrl(cert.eventId, cert.previewKind, templateImageDigestHex(cert.directPreviewUrl)))
       : cert.eventId && cert.previewKind && cert.previewDigest
         ? buildSignedTemplateAssetUrl(cert.eventId, cert.previewKind, cert.previewDigest)
         : undefined;
@@ -174,7 +175,7 @@ export async function resolveCertificateVerification({
     return {
       payload: {
         status: 'valid',
-        recipientName: cert.recipientName,
+        recipientName: cert.publicNameHidden && !isOwner ? 'Name withheld by issuer' : cert.recipientName,
         ...(isOwner ? { recipientEmail: cert.recipientEmail } : {}),
         eventName: cert.eventName,
         issuedAt: cert.issuedAt.toISOString(),
@@ -188,7 +189,7 @@ export async function resolveCertificateVerification({
         'Cache-Control': 'private, no-store',
         'Vary': 'Authorization, Cookie',
       },
-      previewImageUrl,
+      previewImageUrl: cert.publicNameHidden ? undefined : previewImageUrl,
     };
   } catch (error) {
     log.error('verify', 'Verification temporarily unavailable', { requestId }, error);

@@ -32,6 +32,7 @@ vi.mock('../../../../lib/platform-access', () => ({
   ensureSuperAdminRow: vi.fn(),
 }));
 vi.mock('../../../../lib/accounts', () => ({
+  GoogleSubjectMismatch: class extends Error {},
   upsertGoogleUser: upsertUser,
   toPublicUser: (user: object, permissions: object) => ({ ...user, ...permissions }),
 }));
@@ -52,7 +53,7 @@ describe('Google sign-in failure stages', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     verify.mockReset().mockResolvedValue({
-      getPayload: () => ({ email: 'issuer@example.test', email_verified: true }),
+      getPayload: () => ({ sub: 'fixture-subject', email: 'issuer@example.test', email_verified: true }),
     });
     role.mockReset().mockResolvedValue({ platformRole: 'user', canIssueCertificates: false });
     upsertUser.mockReset().mockResolvedValue({ userId: 'issuer', email: 'issuer@example.test' });

@@ -8,7 +8,6 @@ import { log, requestIdOf } from '../../../../../lib/logger';
 import {
   MailBatchError,
   startBatchOAuthAuthorization,
-  WORKER_OAUTH_COOKIE,
 } from '../../../../../lib/mail-batches';
 
 export async function POST(
@@ -37,13 +36,13 @@ export async function POST(
 
   const { batchId } = await params;
   try {
-    const { authUrl, bindingCookie } = await startBatchOAuthAuthorization({
+    const { authUrl, bindingCookie, cookieName } = await startBatchOAuthAuthorization({
       user,
       batchId,
       origin,
     });
     const response = NextResponse.json({ authUrl }, { headers: { 'Cache-Control': 'no-store' } });
-    response.cookies.set(WORKER_OAUTH_COOKIE, bindingCookie, {
+    response.cookies.set(cookieName, bindingCookie, {
       httpOnly: true,
       sameSite: 'lax',
       secure: origin.startsWith('https://'),

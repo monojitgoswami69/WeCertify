@@ -9,6 +9,11 @@
 
 export type SupportedImageType = 'png' | 'jpeg' | 'webp';
 
+/** The browser can present an EXIF-oriented image with its encoded axes exchanged. */
+export function matchesImageDimensions(encoded: { width: number; height: number } | null | undefined, width: number, height: number) {
+  return Boolean(encoded && ((encoded.width === width && encoded.height === height) || (encoded.width === height && encoded.height === width)));
+}
+
 /** Bounded pixel budget: covers 8K+ print templates while preventing OOM bombs. */
 export const MAX_IMAGE_EDGE = 12_000;
 export const MAX_IMAGE_PIXELS = 48_000_000;

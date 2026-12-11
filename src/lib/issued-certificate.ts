@@ -3,7 +3,7 @@ import { buildVerifyUrlFor } from './verification-links';
 import type { IssuedEventDesign } from './event-design';
 import { collectFontFaces } from './font-face';
 import { ensureFontsLoaded } from './font-loader';
-import { issuedMailFormats } from './mail-preferences';
+import { issuedMailFormats, mergeMailSubject } from './mail-preferences';
 import { replaceTemplateVariables, sanitizeFilename } from './utils';
 import { decodeDesignImage } from './workspace-loader';
 import type { EmailSettings } from '../types';
@@ -89,13 +89,13 @@ export async function prepareIssuedEmail(
     throw new Error('This event’s email preferences need at least one attachment format.');
   }
   const cert = await renderIssuedCertificate(design, fields, recipient, settings);
-  const values = { Name: recipient.name, Email: recipient.email, ...fields, ...row };
+  const values = { ...row, ...fields, Name: recipient.name, Email: recipient.email };
   const link = design.layoutConfig.qrZones?.length ? `\n\nVerify it here: ${buildVerifyUrlFor(recipient.id, design.verificationOrigin)}` : '';
   return {
     ...cert, certificateId: recipient.id, resendVersion: recipient.resendVersion, recipientEmail: recipient.email,
-    emailSubject: preferences ? replaceTemplateVariables(preferences.subject, values) : `Your certificate from ${eventName}`,
-    emailBodyHtml: preferences ? replaceTemplateVariables(preferences.bodyHtml, values, { html: true }) : '',
-    emailBodyPlain: preferences ? replaceTemplateVariables(preferences.bodyPlain, values)
+    emailSubject: preferences ? mergeMailSubject(preferences.subject, values) : `Your certificate from ${eventName}`,
+    emailBodyHtml: preferences ? replaceTemplateVariables(preferences.bodyHtml, values, { html: true, required: true }) : '',
+    emailBodyPlain: preferences ? replaceTemplateVariables(preferences.bodyPlain, values, { required: true })
       : `Hi ${recipient.name},\n\nCongratulations! Your certificate is attached.${link}`,
   };
 }

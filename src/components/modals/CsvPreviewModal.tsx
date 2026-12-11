@@ -1,4 +1,5 @@
 'use client';
+import { dialogFocus } from '../ui/dialog-focus';
 
 import { useState, useMemo, useEffect } from 'react';
 import { createPortal } from 'react-dom';
@@ -53,6 +54,7 @@ export function CsvPreviewModal({ isOpen, onClose }: CsvPreviewModalProps) {
     <div
       className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-6 animate-in fade-in duration-150"
       role="dialog"
+      ref={dialogFocus}
       aria-modal="true"
       aria-labelledby="csv-preview-modal-title"
     >

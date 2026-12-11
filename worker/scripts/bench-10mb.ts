@@ -266,7 +266,6 @@ async function main() {
   const auth = await startBatchOAuthAuthorization({ user: issuer, batchId: queued.batch.id, origin: 'http://127.0.0.1:3000' });
   const state = new URL(auth.authUrl).searchParams.get('state');
   if (!state) throw new Error('Authorization URL did not include state.');
-  await completeBatchOAuthCallback({ user: issuer, state, code: email, bindingCookie: auth.bindingCookie });
 
   const stub = http.createServer((req, res) => {
     const chunks: Buffer[] = [];
@@ -278,7 +277,7 @@ async function main() {
         if (url.startsWith('/oauth/token')) {
           res.writeHead(200, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({
-            access_token: email, expires_in: 3600,
+            access_token: email, refresh_token: email, expires_in: 3600,
             scope: 'https://www.googleapis.com/auth/gmail.send', token_type: 'Bearer',
           }));
           return;
@@ -299,6 +298,10 @@ async function main() {
   stub.listen(0, '127.0.0.1');
   await once(stub, 'listening');
   const simBase = `http://127.0.0.1:${(stub.address() as { port: number }).port}`;
+  process.env.NODE_ENV = 'test';
+  process.env.WORKER_OAUTH_TOKEN_URL = `${simBase}/oauth/token`;
+  process.env.WORKER_OAUTH_USERINFO_URL = `${simBase}/oauth/userinfo`;
+  await completeBatchOAuthCallback({ user: issuer, state, code: email, bindingCookie: auth.bindingCookie });
   const worker = createWorkerDbPool(roleUrl.href);
   const rssSamples: number[] = [];
   const cgroupSamples: number[] = [];

@@ -1,96 +1,53 @@
-import { createHash } from 'node:crypto';
 import type http from 'node:http';
-import type { Duplex } from 'node:stream';
 import type pg from 'pg';
+import { WebSocket, WebSocketServer } from 'ws';
+import { isValidCertificateId } from '../../src/lib/verification.js';
+import { trackTokenExpiry } from '../../src/lib/track-token.js';
 
-const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
-const BATCH_ID = /^\/track\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+export function attachTrackFeed(server: http.Server, pool: pg.Pool, key: string) {
+  const ws = new WebSocketServer({ noServer: true, maxPayload: 1024, perMessageDeflate: false });
+  const subscribers = new Map<string, Set<WebSocket>>();
 
-interface TrackSnapshot {
-  batchId: string;
-  status: string;
-  statusReason: string | null;
-  totalItems: number;
-  counts: Record<string, number>;
-  startedAt: string | null;
-  completedAt: string | null;
-}
-
-function sendText(socket: Duplex, text: string): void {
-  const payload = Buffer.from(text);
-  const head = payload.length < 126
-    ? Buffer.from([0x81, payload.length])
-    : Buffer.from([0x81, 126, (payload.length >> 8) & 0xff, payload.length & 0xff]);
-  socket.write(Buffer.concat([head, payload]));
-}
-
-async function snapshot(pool: pg.Pool, batchId: string): Promise<TrackSnapshot | null> {
-  const batch = await pool.query<{
-    status: string;
-    status_reason: string | null;
-    total_items: number;
-    started_at: Date | null;
-    completed_at: Date | null;
-  }>(
-    `SELECT status, status_reason, total_items, started_at, completed_at FROM mail_batches WHERE id = $1`,
-    [batchId]
-  );
-  const row = batch.rows[0];
-  if (!row) return null;
-  const counts = await pool.query<{ status: string; count: string }>(
-    `SELECT status, count(*)::int AS count FROM mail_batch_items WHERE batch_id = $1 GROUP BY status`,
-    [batchId]
-  );
-  return {
-    batchId,
-    status: row.status,
-    statusReason: row.status_reason,
-    totalItems: row.total_items,
-    counts: Object.fromEntries(counts.rows.map((item) => [item.status, Number(item.count)])),
-    startedAt: row.started_at ? new Date(row.started_at).toISOString() : null,
-    completedAt: row.completed_at ? new Date(row.completed_at).toISOString() : null,
-  };
-}
-
-export function attachTrackFeed(server: http.Server, pool: pg.Pool): void {
-  server.on('upgrade', (request, socket) => {
-    const batchId = request.url?.split('?')[0]?.match(BATCH_ID)?.[1];
-    const key = request.headers['sec-websocket-key'];
-    if (!batchId || typeof key !== 'string') {
-      socket.destroy();
-      return;
-    }
-    const accept = createHash('sha1').update(key + WS_GUID).digest('base64');
-    socket.write(
-      'HTTP/1.1 101 Switching Protocols\r\n' +
-      'Upgrade: websocket\r\n' +
-      'Connection: Upgrade\r\n' +
-      `Sec-WebSocket-Accept: ${accept}\r\n\r\n`
-    );
-    let closed = false;
-    const close = () => {
-      if (closed) return;
-      closed = true;
-      clearInterval(timer);
-      socket.end();
-    };
-    const push = async () => {
-      if (closed) return;
-      try {
-        const view = await snapshot(pool, batchId);
-        if (!view) {
-          sendText(socket, JSON.stringify({ error: 'Batch not found' }));
-          close();
-          return;
-        }
-        sendText(socket, JSON.stringify(view));
-      } catch {
-        close();
+  async function publish(id: string, clients: Set<WebSocket>) {
+    try {
+      const { rows: [batch] } = await pool.query(`SELECT b.id AS "batchId", b.status, b.total_items AS "totalItems",
+        b.started_at AS "startedAt", b.completed_at AS "completedAt", coalesce((SELECT json_object_agg(status,n) FROM
+          (SELECT status,count(*)::int n FROM mail_batch_items WHERE batch_id=b.id GROUP BY status) c),'{}'::json) counts
+        FROM mail_batches b WHERE b.id=$1`, [id]);
+      const terminal = !batch || ['completed','cancelled','failed'].includes(batch.status);
+      if (terminal && subscribers.get(id) === clients) subscribers.delete(id);
+      const text = JSON.stringify(batch ?? { error: 'Batch not found.' });
+      for (const client of clients) {
+        if (client.readyState !== WebSocket.OPEN) continue;
+        if (client.bufferedAmount > 8192) { client.terminate(); continue; }
+        client.send(text);
+        if (terminal) client.close(1000);
       }
-    };
-    const timer = setInterval(() => void push(), 1000);
-    socket.on('close', close);
-    socket.on('error', close);
-    void push();
+      if (!terminal && clients.size) setTimeout(() => { if (clients.size) void publish(id, clients); }, 1000).unref();
+    } catch {
+      if (subscribers.get(id) === clients) subscribers.delete(id);
+      for (const client of clients) client.close(1011);
+    }
+  }
+  server.on('upgrade', (request, socket, head) => {
+    let url: URL;
+    try { url = new URL(request.url ?? '/', 'http://localhost'); } catch { socket.destroy(); return; }
+    const id = url.pathname.match(/^\/track\/([^/]+)$/)?.[1]?.toLowerCase();
+    const expiry = id && isValidCertificateId(id) ? trackTokenExpiry(id, url.searchParams.get('token') ?? '', key) : null;
+    if (!id || !expiry) { socket.destroy(); return; }
+    ws.handleUpgrade(request, socket, head, client => {
+      const group = subscribers.get(id);
+      const clients = group ?? new Set<WebSocket>();
+      clients.add(client);
+      const timer = setTimeout(() => client.close(1008, 'Renew session'), expiry - Date.now()).unref();
+      client.on('error', () => client.terminate());
+      client.once('close', () => {
+        clearTimeout(timer);
+        clients.delete(client);
+        if (!clients.size && subscribers.get(id) === clients) subscribers.delete(id);
+      });
+      if (!group) { subscribers.set(id, clients); void publish(id, clients); }
+    });
   });
+  return () => { for (const client of ws.clients) client.terminate(); ws.close(); };
 }

@@ -58,6 +58,10 @@ export function ImagesCard() {
       decoded.onerror = () => reject(new Error('decode failed'));
       decoded.src = dataUrl;
     });
+    if (decoded.naturalWidth * decoded.naturalHeight > 8_000_000 || JSON.stringify({ images: [...images, { src: dataUrl }], boxes, qrZones }).length > 1024 * 1024 - 1024) {
+      setError('The overlay exceeds the saved layout budget. Resize it before adding it.');
+      return;
+    }
     const maxW = templateW * 0.4;
     const scale = Math.min(1, maxW / (decoded.naturalWidth || 1));
     const w = Math.round((decoded.naturalWidth || 200) * scale);
@@ -92,7 +96,7 @@ export function ImagesCard() {
         className="hidden"
         onChange={(e) => {
           const file = e.target.files?.[0];
-          if (file) void handleFile(file);
+          if (file) void handleFile(file).catch(() => setError('Could not decode the overlay image.'));
           e.target.value = '';
         }}
       />

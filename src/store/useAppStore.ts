@@ -129,6 +129,7 @@ interface AppStore {
 
   // Email Column Selection
   emailColumn: string;
+  nameColumn: string;
   setEmailColumn: (column: string) => void;
 
   // Defaults for new boxes
@@ -184,7 +185,6 @@ interface AppStore {
   setIsBatchRegistering: (isRegistering: boolean) => void;
   setBatchRegistrationError: (error: string | null) => void;
   setRegistrationDirty: (dirty: boolean) => void;
-  clearBatchRegistration: () => void;
 
   // Global Reset Actions
   reset: () => void;
@@ -211,6 +211,7 @@ const initialState = {
   registrationEventId: null,
   issuanceStarted: false,
   emailColumn: '',
+  nameColumn: '',
   defaultFont: '',
   defaultFontSize: 60,
   defaultFontColor: '#000000',
@@ -236,6 +237,12 @@ const initialState = {
   batchRegistrationError: null as string | null,
   registrationDirty: false,
 };
+
+function editLayout(update: (state: AppStore) => Partial<AppStore>) {
+  return (state: AppStore) => state.issuanceStarted || state.isBatchRegistering ? state : {
+    ...update(state), registrationDirty: state.isBatchRegistered || state.registrationDirty,
+  };
+}
 
 export const useAppStore = create<AppStore>((set, get) => ({
   ...initialState,
@@ -273,35 +280,28 @@ export const useAppStore = create<AppStore>((set, get) => ({
       hAlign: 'center',
       vAlign: 'bottom',
     };
-    set((state) => ({
+    set(editLayout((state) => ({
       boxes: [...state.boxes, newBox],
       ...SELECTION_CLEAR,
       activeBoxId: newBox.id,
-      registrationDirty: state.isBatchRegistered ? true : state.registrationDirty,
-    }));
+    })));
   },
 
   updateBox: (id, updates) =>
-    set((state) => ({
+    set(editLayout((state) => ({
       boxes: state.boxes.map((box) => (box.id === id ? { ...box, ...updates } : box)),
-      registrationDirty: state.isBatchRegistered ? true : state.registrationDirty,
-    })),
+    }))),
 
   deleteBox: (id) =>
-    set((state) => ({
+    set(editLayout((state) => ({
       boxes: state.boxes.filter((box) => box.id !== id),
       activeBoxId: state.activeBoxId === id ? null : state.activeBoxId,
-      registrationDirty: state.isBatchRegistered ? true : state.registrationDirty,
-    })),
+    }))),
 
   setActiveBox: (activeBoxId) =>
     set(() => (activeBoxId ? { ...SELECTION_CLEAR, activeBoxId } : { activeBoxId: null })),
 
-  setBoxes: (boxes) =>
-    set((state) => ({
-      boxes,
-      registrationDirty: state.isBatchRegistered ? true : state.registrationDirty,
-    })),
+  setBoxes: (boxes) => set(editLayout(() => ({ boxes }))),
 
   addStaticTextBox: (boxData) => {
     const { defaultFont, defaultFontSize, defaultFontColor } = get();
@@ -317,45 +317,37 @@ export const useAppStore = create<AppStore>((set, get) => ({
       hAlign: 'center',
       vAlign: 'bottom',
     };
-    set((state) => ({
+    set(editLayout((state) => ({
       boxes: [...state.boxes, newBox],
       ...SELECTION_CLEAR,
       activeBoxId: newBox.id,
-      registrationDirty: state.isBatchRegistered ? true : state.registrationDirty,
-    }));
+    })));
   },
 
   addImage: (imageData) => {
     const newImage: ImageElement = { id: generateElementId('img'), ...imageData };
-    set((state) => ({
+    set(editLayout((state) => ({
       images: [...state.images, newImage],
       ...SELECTION_CLEAR,
       activeImageId: newImage.id,
-      registrationDirty: state.isBatchRegistered ? true : state.registrationDirty,
-    }));
+    })));
   },
 
   updateImage: (id, updates) =>
-    set((state) => ({
+    set(editLayout((state) => ({
       images: state.images.map((img) => (img.id === id ? { ...img, ...updates } : img)),
-      registrationDirty: state.isBatchRegistered ? true : state.registrationDirty,
-    })),
+    }))),
 
   deleteImage: (id) =>
-    set((state) => ({
+    set(editLayout((state) => ({
       images: state.images.filter((img) => img.id !== id),
       activeImageId: state.activeImageId === id ? null : state.activeImageId,
-      registrationDirty: state.isBatchRegistered ? true : state.registrationDirty,
-    })),
+    }))),
 
   setActiveImage: (activeImageId) =>
     set(() => (activeImageId ? { ...SELECTION_CLEAR, activeImageId } : { activeImageId: null })),
 
-  setImages: (images) =>
-    set((state) => ({
-      images,
-      registrationDirty: state.isBatchRegistered ? true : state.registrationDirty,
-    })),
+  setImages: (images) => set(editLayout(() => ({ images }))),
 
   setIsPlacingQr: (isPlacingQr) =>
     set(() => (isPlacingQr ? { ...SELECTION_CLEAR, isPlacingQr: true } : { isPlacingQr: false })),
@@ -375,56 +367,50 @@ export const useAppStore = create<AppStore>((set, get) => ({
       size: defaultSize,
       style: {
         bodyShape: 'smooth',
+        quietZone: true,
         eyeFrameShape: 'rounded',
         eyeDotShape: 'rounded',
         patternColor: '#000000',
-        backgroundColor: 'transparent',
+        backgroundColor: '#ffffff',
         centerShape: 'rounded',
       },
     };
     const updated = [...qrZones, newZone];
-    set((state) => ({
+    set(editLayout(() => ({
       qrZones: updated,
       ...SELECTION_CLEAR,
       activeQrId: id,
-      registrationDirty: state.isBatchRegistered ? true : state.registrationDirty,
-    }));
+    })));
     return id;
   },
 
   updateQrZone: (id, updates) =>
-    set((state) => ({
+    set(editLayout((state) => ({
       qrZones: state.qrZones.map((zone) =>
         zone.id === id ? { ...zone, ...updates } : zone
       ),
-      registrationDirty: state.isBatchRegistered ? true : state.registrationDirty,
-    })),
+    }))),
 
   deleteQrZone: (id) =>
-    set((state) => ({
+    set(editLayout((state) => ({
       qrZones: state.qrZones.filter((zone) => zone.id !== id),
       activeQrId: state.activeQrId === id ? null : state.activeQrId,
-      registrationDirty: state.isBatchRegistered ? true : state.registrationDirty,
-    })),
+    }))),
 
   setActiveQrId: (activeQrId) =>
     set(() => (activeQrId ? { ...SELECTION_CLEAR, activeQrId } : { activeQrId: null })),
 
-  setQrZones: (qrZones) =>
-    set((state) => ({
-      qrZones,
-      registrationDirty: state.isBatchRegistered ? true : state.registrationDirty,
-    })),
+  setQrZones: (qrZones) => set(editLayout(() => ({ qrZones }))),
 
   clearQrZones: () =>
-    set((state) => ({
+    set(editLayout(() => ({
       qrZones: [],
       activeQrId: null,
       isPlacingQr: false,
-      registrationDirty: state.isBatchRegistered ? true : state.registrationDirty,
-    })),
+    }))),
 
   setCsvData: (file, headers, data, review) => {
+    if (get().issuanceStarted || get().isBatchRegistering) return;
     const cleaned = Array.isArray(review?.numbers) && review.numbers.length === data.length
       && review.numbers.every((number, index, numbers) => Number.isSafeInteger(number) && number > (numbers[index - 1] ?? 1))
       && Array.isArray(review.ignored) ? { data, review } : cleanCsvRows(data);
@@ -436,11 +422,8 @@ export const useAppStore = create<AppStore>((set, get) => ({
       '';
 
     // Prefer exact recipient-name headers; skip look-alikes such as "Filename" or "Event Name"
-    const NON_PERSON_NAME = /(file|base|user|event|course|company|org|school|college|team|host|domain|program)\s*_?name/;
     const nameCol =
-      headers.find((h) => ['name', 'full name', 'fullname', 'recipient name', 'participant name', 'student name'].includes(lower(h))) ||
-      headers.find((h) => lower(h).includes('name') && !NON_PERSON_NAME.test(lower(h))) ||
-      headers.find((h) => /student|participant|receiver|recipient/.test(lower(h)));
+      headers.find((h) => ['name', 'fullname', 'recipientname', 'participantname', 'studentname', 'candidatename', 'membername'].includes(lower(h).replace(/[\s_-]/g, '')));
 
     set((state) => {
       const newEmailSettings = { ...state.emailSettings };
@@ -472,6 +455,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
         csvReview: cleaned.review,
         eventName: state.eventName || defaultEventName || 'General Event',
         emailColumn: emailCol,
+        nameColumn: nameCol || '',
         emailSettings: newEmailSettings,
         isBatchRegistered: false,
         registeredCertIds: new Map<number, string>(),
@@ -484,23 +468,19 @@ export const useAppStore = create<AppStore>((set, get) => ({
     });
   },
 
-  setEventLabel: (eventLabel) => set({ eventLabel }),
+  setEventLabel: (eventLabel) => set(editLayout(() => ({ eventLabel }))),
 
-  setEventName: (eventName) =>
-    set((state) => ({
-      eventName,
-      registrationDirty: state.isBatchRegistered ? true : state.registrationDirty,
-    })),
+  setEventName: (eventName) => set(editLayout(() => ({ eventName }))),
 
   clearCsvData: () =>
-    set((state) => ({
+    set((state) => state.issuanceStarted || state.isBatchRegistering ? state : ({
       csvFile: null,
       csvHeaders: [],
       csvData: [],
       csvReview: { numbers: [], ignored: [] },
       eventName: '',
       emailColumn: '',
-      registrationEventId: state.issuanceStarted ? state.registrationEventId : null,
+      registrationEventId: null,
       isBatchRegistered: false,
       registeredCertIds: new Map<number, string>(),
       verificationOrigin: null,
@@ -511,7 +491,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
     })),
 
   setEmailColumn: (emailColumn) =>
-    set((state) => ({
+    set((state) => state.issuanceStarted || state.isBatchRegistering ? state : ({
       emailColumn,
       registrationDirty:
         state.isBatchRegistered && emailColumn !== state.emailColumn ? true : state.registrationDirty,
@@ -529,6 +509,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
 
   setFonts: (fonts) => {
     set((state) => {
+      if (state.issuanceStarted || state.isBatchRegistering) return { fonts };
       // Preserve current defaultFont if valid; otherwise default to 'Inter' or first font
       const preferred =
         state.defaultFont && fonts.some((f) => f.family === state.defaultFont)
@@ -578,17 +559,6 @@ export const useAppStore = create<AppStore>((set, get) => ({
   setBatchRegistrationError: (batchRegistrationError) => set({ batchRegistrationError }),
 
   setRegistrationDirty: (registrationDirty) => set({ registrationDirty }),
-
-  clearBatchRegistration: () =>
-    set({
-      isBatchRegistered: false,
-      registeredCertIds: new Map<number, string>(),
-      verificationOrigin: null,
-      registeredAt: null,
-      isBatchRegistering: false,
-      batchRegistrationError: null,
-      registrationDirty: false,
-    }),
 
   reset: () =>
     set((state) => ({

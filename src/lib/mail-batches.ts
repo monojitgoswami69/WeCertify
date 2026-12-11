@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { and, desc, eq, exists, inArray, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, exists, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import { DrizzleQueryError } from 'drizzle-orm';
 import { NeonDbError } from '@neondatabase/serverless';
 import {
@@ -14,13 +14,11 @@ import type { PublicUser } from './accounts';
 import { db } from './db';
 import { env, googleClientId } from './env';
 import { isWithinImagePixelBudget, MAX_BACKGROUND_TEMPLATE_PIXELS } from './image-validation';
-import { issuedMailFormats, readMailPreferences, singleRecipientEmail } from './mail-preferences';
+import { issuedMailFormats, readMailPreferences } from './mail-preferences';
 import { attachmentOptionAllows } from './mail-formats';
-import { sendBatchQueuedNotice } from './platform-notice-queue';
-import { scheduleForQueuedBatch } from './batch-queue-notice';
-import { mailFormatCheckConfigured, requestMailFormat } from './worker-size';
-import { canClaimMail } from './mail-delivery';
+import { mailFormatCheckConfigured, requestMailFormat, WorkerBusyError } from './worker-size';
 import { isValidCertificateId } from './verification';
+import { isPublicOrigin, LEGACY_APP_ORIGIN } from './verification-links';
 import { exchangeOfflineAuthorization, gmailTokenEndpoints, GMAIL_REFRESH_TTL_MS } from './gmail-offline';
 import {
   decryptHandoffSecret,
@@ -33,8 +31,6 @@ import type { EmailSettings, MailBatchItemStatus, MailBatchStatus } from '../typ
 
 export const WORKER_OAUTH_COOKIE = 'certify_worker_oauth';
 export const MAX_BACKGROUND_BATCH_ITEMS = 2000;
-const OAUTH_HANDOFF_TTL_MS = 10 * 60_000;
-const CLAIM_CODE_TTL_MS = 180_000;
 
 export const ACTIVE_BATCH_STATUSES: readonly MailBatchStatus[] = [
   'awaiting_auth',
@@ -46,7 +42,7 @@ export const ACTIVE_BATCH_STATUSES: readonly MailBatchStatus[] = [
 ];
 
 export class MailBatchError extends Error {
-  constructor(message: string, public readonly status = 400) {
+  constructor(message: string, public readonly status = 400, public readonly activeBatch?: MailBatchSummary) {
     super(message);
     this.name = 'MailBatchError';
   }
@@ -216,9 +212,6 @@ export async function enqueueMailBatch(params: {
     .orderBy(desc(mailBatches.createdAt))
     .limit(1);
 
-  if (existingActive) {
-    return { batch: await summarizeBatch(existingActive), reused: true };
-  }
   const { width, height } = event.issuedDesign;
   if (!isWithinImagePixelBudget(width, height) || width * height > MAX_BACKGROUND_TEMPLATE_PIXELS) {
     throw new MailBatchError('Background delivery supports templates up to 16 megapixels. Use the regular send option for this design.', 422);
@@ -239,25 +232,11 @@ export async function enqueueMailBatch(params: {
   if (!normalizedPrefs.attachPdf && !normalizedPrefs.attachPng) {
     throw new MailBatchError('Background mailing requires at least one attachment (PDF or PNG).', 400);
   }
-  if (mailFormatCheckConfigured()) {
-    try {
-      const measured = await requestMailFormat(event.id, params.user.userId);
-      if (!attachmentOptionAllows(measured.option, normalizedPrefs)) {
-        throw new MailBatchError(`Those attachments do not fit in one Gmail message (${measured.option.replace('-', ' ')}).`, 409);
-      }
-    } catch (error) {
-      if (error instanceof MailBatchError) throw error;
-      throw new MailBatchError('Could not measure this certificate before sending.', 502);
-    }
-  }
 
   let requestedIds: string[] | null = null;
   if (params.certificateIds !== undefined) {
     if (!Array.isArray(params.certificateIds) || params.certificateIds.length === 0) {
       throw new MailBatchError('Select at least one issued certificate.', 400);
-    }
-    if (params.certificateIds.length > MAX_BACKGROUND_BATCH_ITEMS) {
-      throw new MailBatchError(`A single background batch supports up to ${MAX_BACKGROUND_BATCH_ITEMS} certificates.`, 400);
     }
     const deduped = new Set<string>();
     for (const id of params.certificateIds) {
@@ -266,15 +245,28 @@ export async function enqueueMailBatch(params: {
       }
       deduped.add(id.trim().toLowerCase());
     }
-    requestedIds = Array.from(deduped);
+    requestedIds = Array.from(deduped).sort();
   }
 
-  const certRows = await db
+  const intentHash = sha256HexUtf8(JSON.stringify([requestedIds, Boolean(params.allowResend), normalizedPrefs]));
+  async function reuse(batch: MailBatchRow) {
+    const summary = await summarizeBatch(batch);
+    if (batch.intentHash !== intentHash) throw new MailBatchError('Another batch is active for this event with a different selection or message. Review it before starting another.', 409, summary);
+    return { batch: summary, reused: true };
+  }
+  if (existingActive) return reuse(existingActive);
+  if (mailFormatCheckConfigured()) {
+    const measured = await requestMailFormat(event.id, params.user.userId).catch(error => {
+      if (error instanceof WorkerBusyError) return null;
+      throw new MailBatchError('Could not measure this certificate before sending.', 502);
+    });
+    if (measured && !attachmentOptionAllows(measured.option, normalizedPrefs)) {
+      throw new MailBatchError(`Those attachments do not fit in one Gmail message (${measured.option}).`, 409);
+    }
+  }
+  const eligible = await db
     .select({
       id: certificates.id,
-      status: certificates.status,
-      recipientEmail: certificates.recipientEmail,
-      renderFields: certificates.renderFields,
       mailStatus: certificates.mailStatus,
       mailAttemptId: certificates.mailAttemptId,
     })
@@ -283,18 +275,13 @@ export async function enqueueMailBatch(params: {
       eq(certificates.userId, params.user.userId),
       eq(certificates.eventId, event.id),
       inArray(certificates.status, ['issued', 'static']),
-      ...(requestedIds ? [inArray(certificates.id, requestedIds)] : [])
+      isNotNull(certificates.renderFields),
+      sql`length(btrim(${certificates.recipientEmail})) <= 320 and btrim(${certificates.recipientEmail}) ~ '^[^[:space:][:cntrl:]@,;<>"]+@[^[:space:][:cntrl:]@,;<>"]+[.][^[:space:][:cntrl:]@,;<>"]+$'`,
+      or(inArray(certificates.mailStatus, ['pending', 'failed']), params.allowResend ? and(eq(certificates.mailStatus, 'accepted'), isNotNull(certificates.mailAttemptId)) : undefined),
+      requestedIds ? sql`${certificates.id} in (select jsonb_array_elements_text(${JSON.stringify(requestedIds)}::jsonb)::uuid)` : undefined
     ))
-    .orderBy(certificates.issuedAt)
+    .orderBy(certificates.issuedAt, certificates.id)
     .limit(MAX_BACKGROUND_BATCH_ITEMS);
-
-  const eligible = certRows.filter((cert) => {
-    const email = cert.recipientEmail?.trim() ?? '';
-    if (!email || email.length > 320 || !singleRecipientEmail.test(email)) return false;
-    if (!cert.renderFields) return false;
-    if (params.allowResend && cert.mailStatus === 'accepted' && cert.mailAttemptId) return true;
-    return canClaimMail({ status: cert.mailStatus, version: cert.mailAttemptId });
-  });
 
   if (eligible.length === 0) {
     throw new MailBatchError('No eligible issued certificates with valid emails are ready to send.', 400);
@@ -327,13 +314,12 @@ export async function enqueueMailBatch(params: {
         status: 'awaiting_auth',
         mailPreferences: normalizedPrefs,
         totalItems: eligible.length,
-        verificationOrigin: event.issuedDesign.verificationOrigin ?? null,
+        intentHash,
+        noticeOrigin: env.NEXT_PUBLIC_APP_URL,
+        verificationOrigin: event.issuedDesign.verificationOrigin ?? (isPublicOrigin(env.NEXT_PUBLIC_APP_URL) ? LEGACY_APP_ORIGIN : env.NEXT_PUBLIC_APP_URL),
         statusReason: 'Authorize Gmail sending to start this background batch.',
       }).returning(),
       ...itemInserts,
-      db.update(events)
-        .set({ mailPreferences: normalizedPrefs, updatedAt: new Date() })
-        .where(and(eq(events.id, event.id), eq(events.userId, params.user.userId))),
     ]);
     createdBatch = inserted;
   } catch (error) {
@@ -347,7 +333,7 @@ export async function enqueueMailBatch(params: {
           inArray(mailBatches.status, [...ACTIVE_BATCH_STATUSES])
         ))
         .limit(1);
-      if (raced) return { batch: await summarizeBatch(raced), reused: true };
+      if (raced) return reuse(raced);
     }
     throw error;
   }
@@ -391,7 +377,7 @@ export async function startBatchOAuthAuthorization(params: {
   user: PublicUser;
   batchId: string;
   origin: string;
-}): Promise<{ authUrl: string; bindingCookie: string; batchId: string }> {
+}): Promise<{ authUrl: string; bindingCookie: string; cookieName: string; batchId: string }> {
   if (!isBackgroundWorkerEnabled()) {
     throw new MailBatchError('Background delivery worker is not configured.', 503);
   }
@@ -421,18 +407,18 @@ export async function startBatchOAuthAuthorization(params: {
   const encryptedVerifier = encryptHandoffSecret(
     codeVerifier,
     { handoffId, userId: params.user.userId, batchId: batch.id, kind: 'verifier' },
-    env.WECERTIFY_WORKER_API_KEY
+    env.WECERTIFY_HANDOFF_KEY ?? env.WECERTIFY_WORKER_API_KEY
   );
 
-  await db.insert(mailBatchOauthHandoffs).values({
-    id: handoffId,
-    batchId: batch.id,
-    userId: params.user.userId,
-    stateHash,
-    encryptedVerifier,
-    redirectUri,
-    expiresAt: new Date(Date.now() + OAUTH_HANDOFF_TTL_MS),
-  });
+  const started = await db.execute(sql`
+    WITH waiting AS (
+      UPDATE mail_batches SET authorization_id = ${handoffId}::uuid
+      WHERE id = ${batch.id} AND user_id = ${params.user.userId}
+        AND (status IN ('awaiting_auth','paused_auth') OR (status = 'paused_rate_limit' AND next_attempt_at <= now()))
+      RETURNING id, user_id
+    ) INSERT INTO mail_batch_oauth_handoffs (id,batch_id,user_id,state_hash,encrypted_verifier,redirect_uri,expires_at)
+      SELECT ${handoffId}::uuid,id,user_id,${stateHash},${encryptedVerifier},${redirectUri},now() + interval '10 minutes' FROM waiting RETURNING id`);
+  if (!started.rows.length) throw new MailBatchError('Batch is no longer awaiting authorization.', 409);
 
   const authUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth');
   authUrl.searchParams.set('client_id', googleClientId());
@@ -450,6 +436,7 @@ export async function startBatchOAuthAuthorization(params: {
   return {
     authUrl: authUrl.toString(),
     bindingCookie: signOauthBindingCookie(params.user.userId, batch.id, stateHash),
+    cookieName: `${WORKER_OAUTH_COOKIE}_${stateHash}`,
     batchId: batch.id,
   };
 }
@@ -466,9 +453,7 @@ export async function completeBatchOAuthCallback(params: {
     throw new MailBatchError('OAuth session binding expired or did not match.', 403);
   }
 
-  const [handoff] = await db
-    .select()
-    .from(mailBatchOauthHandoffs)
+  const [handoff] = await db.update(mailBatchOauthHandoffs).set({ callbackReceivedAt: sql`now()` })
     .where(and(
       eq(mailBatchOauthHandoffs.stateHash, stateHash),
       eq(mailBatchOauthHandoffs.batchId, boundBatchId),
@@ -477,62 +462,27 @@ export async function completeBatchOAuthCallback(params: {
       isNull(mailBatchOauthHandoffs.claimedAt),
       sql`${mailBatchOauthHandoffs.expiresAt} > now()`
     ))
-    .limit(1);
+    .returning();
 
   if (!handoff || !handoff.encryptedVerifier) {
     throw new MailBatchError('OAuth authorization expired or already used.', 409);
   }
 
-  const encryptedCode = encryptHandoffSecret(
-    params.code,
-    { handoffId: handoff.id, userId: params.user.userId, batchId: handoff.batchId, kind: 'code' },
-    env.WECERTIFY_WORKER_API_KEY
-  );
-
-  const claimExpiry = new Date(Date.now() + CLAIM_CODE_TTL_MS);
   const ownedAwaitingBatch = and(
     eq(mailBatches.id, handoff.batchId),
     eq(mailBatches.userId, params.user.userId),
+    eq(mailBatches.authorizationId, handoff.id),
     inArray(mailBatches.status, ['awaiting_auth', 'paused_auth', 'paused_rate_limit']),
     sql`(${mailBatches.status} <> 'paused_rate_limit' or ${mailBatches.nextAttemptAt} <= now())`
   );
-  const [, , [updatedBatch]] = await db.batch([
-    // Use the same batch-first lock order as cancellation and the worker.
-    db.select({ id: mailBatches.id }).from(mailBatches).where(ownedAwaitingBatch).for('update'),
-    db.update(mailBatchOauthHandoffs).set({
-      encryptedCode,
-      callbackReceivedAt: new Date(),
-      expiresAt: claimExpiry,
-    }).where(and(
-      eq(mailBatchOauthHandoffs.id, handoff.id),
-      isNull(mailBatchOauthHandoffs.callbackReceivedAt),
-      isNull(mailBatchOauthHandoffs.claimedAt),
-      sql`${mailBatchOauthHandoffs.expiresAt} > now()`,
-      exists(db.select({ id: mailBatches.id }).from(mailBatches).where(ownedAwaitingBatch))
-    )),
-    db.update(mailBatches).set({
-      status: 'queued',
-      nextAttemptAt: new Date(),
-      statusReason: 'Authorized; queued for worker dispatch.',
-      updatedAt: new Date(),
-    }).where(and(ownedAwaitingBatch, exists(
-      db.select({ id: mailBatchOauthHandoffs.id }).from(mailBatchOauthHandoffs).where(and(
-        eq(mailBatchOauthHandoffs.id, handoff.id),
-        eq(mailBatchOauthHandoffs.encryptedCode, encryptedCode)
-      ))
-    ))).returning({ id: mailBatches.id, eventId: mailBatches.eventId }),
-  ]);
-  if (!updatedBatch) {
-    throw new MailBatchError('OAuth authorization expired or the batch is no longer waiting for authorization.', 409);
-  }
-
-  const [sender] = await db.select({ senderEmail: mailBatches.senderEmail }).from(mailBatches).where(eq(mailBatches.id, updatedBatch.id)).limit(1);
+  const [sender] = await db.select({ senderEmail: mailBatches.senderEmail }).from(mailBatches).where(ownedAwaitingBatch).limit(1);
+  if (!sender) throw new MailBatchError('Authorization was superseded or cancelled.', 409);
   let codeVerifier = '';
   try {
     codeVerifier = decryptHandoffSecret(
       handoff.encryptedVerifier,
       { handoffId: handoff.id, userId: params.user.userId, batchId: handoff.batchId, kind: 'verifier' },
-      env.WECERTIFY_WORKER_API_KEY
+      env.WECERTIFY_HANDOFF_KEY ?? env.WECERTIFY_WORKER_API_KEY, env.WECERTIFY_PREVIOUS_HANDOFF_KEY
     );
   } catch {
     codeVerifier = '';
@@ -548,34 +498,36 @@ export async function completeBatchOAuthCallback(params: {
     : { ok: false as const, message: 'Could not read the Gmail authorization. Re-authorize to resume.' };
   codeVerifier = '';
   if (!exchanged.ok) {
-    await db.update(mailBatches).set({
+    await db.batch([db.update(mailBatches).set({
       status: 'paused_auth',
       statusReason: exchanged.message,
       updatedAt: new Date(),
-    }).where(eq(mailBatches.id, updatedBatch.id));
-    await db.update(mailBatchOauthHandoffs).set({
+    }).where(ownedAwaitingBatch), db.update(mailBatchOauthHandoffs).set({
       encryptedCode: null,
       encryptedVerifier: null,
-    }).where(eq(mailBatchOauthHandoffs.id, handoff.id));
+    }).where(eq(mailBatchOauthHandoffs.id, handoff.id))]);
     throw new MailBatchError(exchanged.message, 409);
   }
   const encryptedRefreshToken = encryptHandoffSecret(
     exchanged.refreshToken,
     { handoffId: handoff.id, userId: params.user.userId, batchId: handoff.batchId, kind: 'refresh' },
-    env.WECERTIFY_WORKER_API_KEY
+    env.WECERTIFY_HANDOFF_KEY ?? env.WECERTIFY_WORKER_API_KEY
   );
-  await db.update(mailBatchOauthHandoffs).set({
+  const [, , [updatedBatch]] = await db.batch([
+    db.select({ id: mailBatches.id }).from(mailBatches).where(ownedAwaitingBatch).for('update'),
+    db.update(mailBatchOauthHandoffs).set({
     encryptedRefreshToken,
     encryptedCode: null,
     encryptedVerifier: null,
     expiresAt: new Date(Date.now() + GMAIL_REFRESH_TTL_MS),
-  }).where(eq(mailBatchOauthHandoffs.id, handoff.id));
-
-  const queued = await scheduleForQueuedBatch(updatedBatch.id).catch(() => null);
-  if (queued) {
-    const origin = handoff.redirectUri.replace(/\/api\/mail-batches\/oauth\/callback$/, '');
-    await sendBatchQueuedNotice(queued.email, queued, queued.certificates, updatedBatch.id, origin);
-  }
+    }).where(and(eq(mailBatchOauthHandoffs.id, handoff.id), isNull(mailBatchOauthHandoffs.claimedAt),
+      sql`${mailBatchOauthHandoffs.expiresAt} > now()`, exists(db.select({ id: mailBatches.id }).from(mailBatches).where(ownedAwaitingBatch)))),
+    db.update(mailBatches).set({ status: 'queued', statusReason: 'Authorized; queued for worker dispatch.', nextAttemptAt: sql`now()`, updatedAt: sql`now()` })
+      .where(and(ownedAwaitingBatch, exists(db.select({ id: mailBatchOauthHandoffs.id }).from(mailBatchOauthHandoffs).where(and(
+        eq(mailBatchOauthHandoffs.id, handoff.id), eq(mailBatchOauthHandoffs.encryptedRefreshToken, encryptedRefreshToken))))))
+      .returning({ id: mailBatches.id, eventId: mailBatches.eventId }),
+  ]);
+  if (!updatedBatch) throw new MailBatchError('Authorization was superseded, expired or cancelled.', 409);
 
   return { batchId: updatedBatch.id, eventId: updatedBatch.eventId };
 }

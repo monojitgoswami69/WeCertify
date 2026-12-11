@@ -1,4 +1,5 @@
 'use client';
+import { dialogFocus } from '../ui/dialog-focus';
 
 import { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
@@ -110,6 +111,7 @@ export function SaveTemplateModal({ isOpen, onClose, onSaved }: SaveTemplateModa
       className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-900/40 animate-in fade-in duration-150"
       onClick={() => !saving && onClose()}
       role="dialog"
+      ref={dialogFocus}
       aria-modal="true"
       aria-labelledby="save-template-title"
     >

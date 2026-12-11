@@ -1,11 +1,12 @@
 'use client';
+import { dialogFocus } from '../ui/dialog-focus';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { X, ChevronLeft, ChevronRight, Loader2, Eye } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import { buildVerifyUrlFor } from '../../lib/verification-links';
 import { collectFontFaces } from '../../lib/font-face';
-import { ensureFontsLoaded } from '../../lib/font-loader';
+import { requireFontsLoaded } from '../../lib/font-loader';
 import type { TextBox, QrZone } from '../../types';
 
 const PREVIEW_CACHE_LIMIT = 40;
@@ -35,7 +36,7 @@ export function SpotCheckButton({ disabled }: { disabled?: boolean }) {
 
   const useQr = qrZones.length > 0;
   const validBoxes = useMemo(() => boxes.filter((b) => b.field || b.kind === 'static'), [boxes]);
-  const canOpen = Boolean(templateImage && csvData.length > 0 && validBoxes.length > 0);
+  const canOpen = Boolean(templateImage && csvData.length > 0 && (validBoxes.length > 0 || useQr));
   const sampleQr = useQr && (!isBatchRegistered || registrationDirty);
 
   useEffect(() => {
@@ -95,7 +96,7 @@ export function SpotCheckButton({ disabled }: { disabled?: boolean }) {
       try {
         const boxes_ = validBoxes as TextBox[];
         const fontFaces = collectFontFaces(boxes_);
-        if (fontFaces.length > 0) await ensureFontsLoaded(fontFaces);
+        if (fontFaces.length > 0) await requireFontsLoaded(fontFaces);
 
         const { generateCertificate } = await import('../../lib/certificate-engine');
         if (seq !== renderSeqRef.current) return;
@@ -161,6 +162,7 @@ export function SpotCheckButton({ disabled }: { disabled?: boolean }) {
           className="fixed inset-0 z-50 bg-stone-950/70 backdrop-blur-xs flex items-center justify-center p-4 animate-fade-in"
           onClick={() => setOpen(false)}
           role="dialog"
+          ref={dialogFocus}
           aria-modal="true"
           aria-label="Spot-check certificates"
         >

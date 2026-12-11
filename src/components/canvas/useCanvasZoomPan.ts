@@ -336,6 +336,7 @@ export function useCanvasZoomPan({
   // Keyboard shortcut listeners
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (!isDrawingEnabled) return;
       // Ignore when typing in form controls or while a modal dialog is open above the canvas
       const target = e.target as HTMLElement | null;
       if (
@@ -343,6 +344,7 @@ export function useCanvasZoomPan({
         target.tagName === 'INPUT' ||
         target.tagName === 'TEXTAREA' ||
         target.tagName === 'SELECT' ||
+        Boolean(target.closest('button, a, [role="switch"]')) ||
         target.isContentEditable ||
         Boolean(target.closest('[aria-modal="true"], dialog[open]')) ||
         Boolean(document.querySelector('[aria-modal="true"], dialog[open]'))

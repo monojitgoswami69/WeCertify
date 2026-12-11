@@ -220,3 +220,8 @@ export function buildSignedTemplateAssetUrl(
   const sig = signTemplateAssetParams(normalizedEventId, kind, normalizedVersion);
   return `/api/verify/template/${encodeURIComponent(normalizedEventId)}?kind=${kind}&v=${normalizedVersion}&sig=${sig}`;
 }
+export function changedAccountResponse(request: Request, userId: string) {
+  const expected = request.headers.get('X-Certify-Account');
+  return expected && expected !== userId
+    ? NextResponse.json({ detail: 'Your signed-in account changed. Reload this workspace.' }, { status: 409 }) : null;
+}

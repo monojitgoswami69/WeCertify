@@ -1,4 +1,5 @@
 'use client';
+import { dialogFocus } from '../ui/dialog-focus';
 
 import { useEffect, useState } from 'react';
 import { X, Sparkles, Loader2, Check } from 'lucide-react';
@@ -138,6 +139,7 @@ export function StarterGalleryModal({ open, onClose }: { open: boolean; onClose:
       className="fixed inset-0 z-50 bg-stone-950/60 backdrop-blur-xs flex items-center justify-center p-4 sm:p-8 animate-fade-in"
       onClick={onClose}
       role="dialog"
+      ref={dialogFocus}
       aria-modal="true"
       aria-label="Starter template gallery"
     >

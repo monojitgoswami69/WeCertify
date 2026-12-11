@@ -32,7 +32,7 @@ const normalizedMapCache = new WeakMap<Record<string, string>, Record<string, st
 function getNormalizedMap(data: Record<string, string>): Record<string, string> {
   let map = normalizedMapCache.get(data);
   if (!map) {
-    map = {};
+    map = Object.create(null) as Record<string, string>;
     for (const k of Object.keys(data)) {
       map[k.toLowerCase().replace(/[\s_\-]/g, '')] = k;
     }
@@ -57,7 +57,7 @@ export function escapeHtml(value: string): string {
 export function replaceTemplateVariables(
   template: string,
   data: Record<string, string>,
-  options: { html?: boolean } = {}
+  options: { html?: boolean; required?: boolean } = {}
 ): string {
   if (!template) return '';
   const map = getNormalizedMap(data);
@@ -66,7 +66,7 @@ export function replaceTemplateVariables(
     const key = rawKey.trim();
 
     // 1. Exact key match
-    if (data[key] !== undefined && data[key] !== null) return format(data[key]);
+    if (Object.hasOwn(data, key) && data[key] != null) return format(data[key]);
 
     // 2. Fuzzy case & space insensitive match
     const normalizedKey = key.toLowerCase().replace(/[\s_\-]/g, '');
@@ -76,6 +76,7 @@ export function replaceTemplateVariables(
       return format(data[foundKey]);
     }
 
+    if (options.required) throw new Error(`No roster value is available for the email field “${key}”.`);
     return match;
   });
 }
@@ -346,128 +347,10 @@ export function resolveFieldValue(
 }
 
 /**
- * Reconstructs a virtual CSV File object and row records from participant data.
- * Used when auto-populating Studio from a saved event batch.
- */
-export function buildVirtualCsvFile(
-  eventName: string,
-  participants: Array<{
-    recipientName: string;
-    recipientEmail?: string | null;
-    rowData?: Record<string, string> | null;
-  }>
-): { file: File; headers: string[]; rows: Array<Record<string, string>> } {
-  const headersSet = new Set<string>();
-  const rows: Array<Record<string, string>> = [];
-
-  for (const p of participants) {
-    let row: Record<string, string> = {};
-    if (p.rowData && typeof p.rowData === 'object' && Object.keys(p.rowData).length > 0) {
-      row = { ...p.rowData };
-    }
-
-    // Check if any recipient name key exists in row
-    const existingNameKey = Object.keys(row).find((k) => {
-      const lower = k.trim().toLowerCase();
-      return (
-        lower === 'name' ||
-        lower === 'full name' ||
-        lower === 'fullname' ||
-        lower === 'recipientname' ||
-        lower === 'student name'
-      );
-    });
-
-    const effectiveName = (p.recipientName || '').trim();
-    if (!existingNameKey && effectiveName) {
-      row['Name'] = effectiveName;
-    } else if (existingNameKey && !row[existingNameKey] && effectiveName) {
-      row[existingNameKey] = effectiveName;
-    }
-
-    // Check if any email key exists in row
-    const existingEmailKey = Object.keys(row).find((k) => {
-      const lower = k.trim().toLowerCase();
-      return (
-        lower === 'email' ||
-        lower === 'mail' ||
-        lower === 'emailaddress' ||
-        lower === 'recipientemail'
-      );
-    });
-
-    const effectiveEmail = (p.recipientEmail || '').trim();
-    if (!existingEmailKey && effectiveEmail) {
-      row['Email'] = effectiveEmail;
-    } else if (existingEmailKey && !row[existingEmailKey] && effectiveEmail) {
-      row[existingEmailKey] = effectiveEmail;
-    }
-
-    Object.keys(row).forEach((k) => headersSet.add(k));
-    rows.push(row);
-  }
-
-  if (headersSet.size === 0) {
-    headersSet.add('Name');
-  }
-
-  const headers = Array.from(headersSet);
-  const csvLines = [
-    headers.map((h) => `"${h.replace(/"/g, '""')}"`).join(','),
-    ...rows.map((r) =>
-      headers.map((h) => `"${(r[h] ?? '').toString().replace(/"/g, '""')}"`).join(',')
-    ),
-  ];
-  const csvContent = csvLines.join('\n');
-  const csvBlob = new Blob(['\uFEFF' + csvContent], { type: 'text/csv;charset=utf-8;' });
-  const filename = `${sanitizeFilename(eventName || 'event')}.csv`;
-  const file = new File([csvBlob], filename, { type: 'text/csv' });
-
-  return { file, headers, rows };
-}
-
-/**
  * Feature detection for File System Access API (Chromium-based browsers).
  */
 export function hasFileSystemAccess(): boolean {
   return typeof window !== 'undefined' && 'showSaveFilePicker' in window;
-}
-
-/**
- * Pipes a ReadableStream directly to disk via the File System Access API.
- * Eliminates keeping giant ZIP blobs in memory.
- */
-export async function streamToFile(
-  stream: ReadableStream<Uint8Array>,
-  filename: string
-): Promise<boolean> {
-  type SaveFilePicker = (opts: {
-    suggestedName: string;
-    types?: { description?: string; accept: Record<string, string[]> }[];
-  }) => Promise<{
-    createWritable: () => Promise<WritableStream<Uint8Array> & { close: () => Promise<void> }>;
-  }>;
-
-  const picker = (window as unknown as { showSaveFilePicker: SaveFilePicker }).showSaveFilePicker;
-  let handle;
-  try {
-    handle = await picker({
-      suggestedName: filename,
-      types: [
-        {
-          description: 'ZIP archive',
-          accept: { 'application/zip': ['.zip'] },
-        },
-      ],
-    });
-  } catch (err) {
-    if (err instanceof Error && err.name === 'AbortError') return false;
-    throw err;
-  }
-
-  const writable = await handle.createWritable();
-  await stream.pipeTo(writable);
-  return true;
 }
 
 /**

@@ -28,6 +28,9 @@ async function main() {
     logger.warn('Idle database connection was lost', { error: error.name });
   });
   const shutdown = new AbortController();
+  let lastPollAt = 0;
+  let delivering: Promise<void> | undefined;
+  let nextCleanup = 0;
   let shutdownTimer: NodeJS.Timeout | undefined;
 
   const initiateShutdown = (signalName: string) => {
@@ -48,16 +51,25 @@ async function main() {
         port: env.WORKER_PORT,
         handoffKey: env.WECERTIFY_WORKER_API_KEY,
         pool,
-        logger,
+         logger,
+         healthy: () => lastPollAt > Date.now() - Math.max(30_000, 3 * env.WORKER_POLL_INTERVAL_MS),
+         workerId: env.resolvedWorkerId,
       })
     : null;
 
   const noticeTimer = setInterval(() => {
-    void deliverPoolNotices(pool).catch((error) => {
+    if (delivering) return;
+    delivering = (async () => {
+      if (Date.now() >= nextCleanup) {
+        await pool.query('select public.prune_delivery_metadata()');
+        nextCleanup = Date.now() + 60000;
+      }
+      await deliverPoolNotices(pool);
+    })().catch((error) => {
       logger.warn('Platform notice delivery failed', {
         error: error instanceof Error ? error.name : 'unknown',
       });
-    });
+    }).finally(() => { delivering = undefined; });
   }, 5_000);
   noticeTimer.unref();
 
@@ -78,6 +90,7 @@ async function main() {
           logger,
           shutdownSignal: shutdown.signal,
         });
+        lastPollAt = Date.now();
       } catch (error) {
         logger.error('Worker poll iteration error', {
           error: error instanceof Error ? error.name : 'unknown',
@@ -90,7 +103,9 @@ async function main() {
     }
   } finally {
     clearInterval(noticeTimer);
+    httpServer?.emit('shutdown');
     if (httpServer) await new Promise((resolve) => httpServer.close(() => resolve(undefined)));
+    await delivering;
     await pool.end().catch(() => {});
     clearTimeout(shutdownTimer);
     logger.info('Worker exited cleanly');

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, type ReactNode } from 'react';
+import { Fragment, useEffect, type ReactNode } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useAuthStore } from '../../store/useAuthStore';
@@ -30,7 +30,7 @@ export function IssuerWorkspace({ children }: { children: ReactNode }) {
   }, [checkAuth]);
 
   useEffect(() => {
-    if (!isLoading && !isAuthenticated) router.replace('/login');
+    if (!isLoading && !isAuthenticated) router.replace(`/login?returnTo=${encodeURIComponent(window.location.pathname + window.location.search)}`);
   }, [isLoading, isAuthenticated, router]);
 
   if (isLoading || !isAuthenticated) {
@@ -40,7 +40,7 @@ export function IssuerWorkspace({ children }: { children: ReactNode }) {
       </div>
     );
   }
-  if (user?.canIssueCertificates === true) return children;
+  if (user?.canIssueCertificates === true) return <Fragment key={user.userId}>{children}</Fragment>;
 
   return (
     <div className="min-h-screen bg-app-background text-sm">

@@ -5,14 +5,16 @@
 import type { Font, FontCategory } from '../types';
 import {
   faceLabel,
+  isGenericFontFamily,
+  readPinnedFont,
   fontFacesFromStylesheet,
   googleFontStylesheetUrl,
   normalizeFontRequests,
-  pickStylesheetFace,
   type RequestedFontFace,
 } from './font-face';
 
 const requestedFonts = new Set<string>();
+const pinnedDocumentFaces = new Map<string, Promise<FontFace>>();
 const requestedFaces = new Map<string, RequestedFontFace[]>();
 const mountedStylesheet = new Map<string, string>();
 const fontStylesheets = new Map<string, Promise<void>>();
@@ -97,13 +99,23 @@ export async function ensureFontsLoaded(
   fonts: Iterable<string | RequestedFontFace>,
   samples?: ReadonlyMap<string, string>,
 ): Promise<string[]> {
-  if (typeof document === 'undefined' || !('fonts' in document)) return [];
-
-  const faces = normalizeFontRequests(fonts);
-  for (const face of faces) loadGoogleFont(face.family, face.weight, face.italic);
+  const faces = normalizeFontRequests(fonts).filter(face => !isGenericFontFamily(face.family));
+  if (typeof document === 'undefined' || !('fonts' in document)) return faces.map(faceLabel);
+  for (const face of faces) if (!face.asset) loadGoogleFont(face.family, face.weight, face.italic);
 
   const unavailable = await Promise.all(
     faces.map(async (face) => {
+      if (face.asset) {
+        const alias = `WeCertify-${face.asset.sha256}`;
+        const key = faceLabel({ ...face, family: alias });
+        let pending = pinnedDocumentFaces.get(key);
+        if (!pending) {
+          pending = readPinnedFont(face.asset).then(bytes => new FontFace(alias, bytes, { weight: String(face.weight), style: face.italic ? 'italic' : 'normal' }).load())
+            .then(loaded => { document.fonts.add(loaded); return loaded; });
+          pinnedDocumentFaces.set(key, pending);
+        }
+        try { await pending; return null; } catch { pinnedDocumentFaces.delete(key); return faceLabel(face); }
+      }
       await fontStylesheets.get(face.family);
       const name = face.family.replace(/["\\\r\n]/g, '');
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -123,11 +135,17 @@ export async function ensureFontsLoaded(
   return unavailable.filter((face): face is string => face !== null);
 }
 
+export async function requireFontsLoaded(faces: RequestedFontFace[], samples?: ReadonlyMap<string, string>) {
+  const missing = await ensureFontsLoaded(faces, samples);
+  if (missing.length) throw new Error(`Could not load the saved certificate font (${missing.join(', ')}). Try again when the font is available.`);
+}
+
 export interface WorkerFontData {
   family: string;
   buffer: ArrayBuffer;
   weight?: string;
   style?: string;
+  unicodeRange?: string;
 }
 
 const workerFontCache = new Map<string, WorkerFontData[]>();
@@ -157,26 +175,18 @@ async function fetchFamilyFontData(family: string, faces: RequestedFontFace[]): 
   const downloads = new Map<string, Promise<ArrayBuffer | null>>();
   const familyFontData: WorkerFontData[] = [];
   for (const face of faces) {
-    const source = pickStylesheetFace(sources, face.weight, face.italic);
-    if (!source) continue;
-    let pending = downloads.get(source.url);
-    if (!pending) {
-      pending = fetch(source.url, { signal: AbortSignal.timeout(FONT_FETCH_TIMEOUT_MS) })
-        .then((fontRes) => (fontRes.ok ? fontRes.arrayBuffer() : null))
-        .catch((error) => {
-          console.warn(`[FontLoader] Failed to download font binary for ${family}:`, error);
-          return null;
-        });
-      downloads.set(source.url, pending);
+    const subsets = sources.filter(source => source.italic === face.italic && source.minWeight <= face.weight && source.maxWeight >= face.weight);
+    for (const source of subsets) {
+      let pending = downloads.get(source.url);
+      if (!pending) {
+        pending = fetch(source.url, { signal: AbortSignal.timeout(FONT_FETCH_TIMEOUT_MS) })
+          .then(response => response.ok ? response.arrayBuffer() : null);
+        downloads.set(source.url, pending);
+      }
+      const buffer = await pending;
+      if (!buffer) throw new Error(`Could not load ${faceLabel(face)}.`);
+      familyFontData.push({ family, buffer, weight: String(face.weight), style: face.italic ? 'italic' : 'normal', unicodeRange: source.unicodeRange });
     }
-    const buffer = await pending;
-    if (!buffer) continue;
-    familyFontData.push({
-      family,
-      buffer,
-      weight: String(face.weight),
-      style: face.italic ? 'italic' : 'normal',
-    });
   }
 
   if (familyFontData.length > 0) workerFontCache.set(cacheKey, familyFontData);
@@ -189,13 +199,18 @@ async function fetchFamilyFontData(family: string, faces: RequestedFontFace[]): 
  */
 export async function loadFontsForWorker(fonts: Iterable<string | RequestedFontFace>): Promise<WorkerFontData[]> {
   const byFamily = new Map<string, RequestedFontFace[]>();
+  const results: WorkerFontData[] = [];
   for (const face of normalizeFontRequests(fonts)) {
+    if (isGenericFontFamily(face.family)) continue;
+    if (face.asset) {
+      results.push({ family: `WeCertify-${face.asset.sha256}`, buffer: await readPinnedFont(face.asset), weight: String(face.weight), style: face.italic ? 'italic' : 'normal' });
+      continue;
+    }
     const group = byFamily.get(face.family) ?? [];
     group.push(face);
     byFamily.set(face.family, group);
   }
 
-  const results: WorkerFontData[] = [];
   const pending: Promise<WorkerFontData[]>[] = [];
 
   for (const [family, faces] of byFamily) {
@@ -237,6 +252,7 @@ export function isFontLoaded(family: string): boolean {
 }
 
 export function getFontFamilyCSS(family: string, category?: FontCategory): string {
+  if (family && isGenericFontFamily(family)) return family;
   const fallbacks: Record<string, string> = {
     serif: 'Georgia, "Times New Roman", serif',
     'sans-serif': 'system-ui, -apple-system, sans-serif',

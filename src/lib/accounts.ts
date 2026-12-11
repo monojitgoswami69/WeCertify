@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { eq, isNull, or } from 'drizzle-orm';
 import { db } from './db';
 import { users, type UserRow } from '../db/schema';
 import { getSessionFromRequest, isAdminEmail, type VerifiedSession } from './server-auth';
@@ -125,6 +125,7 @@ export async function ensureAdminUser(): Promise<UserRow> {
  * photo and admin role, and keep a name or issuer the person has edited.
  */
 export async function upsertGoogleUser(identity: {
+  subject: string;
   email: string;
   name: string;
   picture?: string;
@@ -132,22 +133,27 @@ export async function upsertGoogleUser(identity: {
   const email = identity.email.trim().toLowerCase();
   const name = (identity.name || displayNameFromEmail(email)).trim().slice(0, 120);
   const picture = safePictureUrl(identity.picture);
-  const role = isAdminEmail(email) ? 'admin' : 'user';
+const role = isAdminEmail(email) ? 'admin' : 'user';
 
   const [row] = await db
     .insert(users)
-    .values({ email, name, issuedByName: name, picture, role })
+    .values({ email, name, issuedByName: name, picture, role, googleSubject: identity.subject })
     .onConflictDoUpdate({
       target: users.email,
       set: {
+        googleSubject: identity.subject,
         picture,
         role,
         updatedAt: new Date(),
       },
+      setWhere: or(isNull(users.googleSubject), eq(users.googleSubject, identity.subject)),
     })
     .returning();
+  if (!row) throw new GoogleSubjectMismatch();
   return row;
 }
+
+export class GoogleSubjectMismatch extends Error {}
 
 export async function updateUserProfile(
   userId: string,

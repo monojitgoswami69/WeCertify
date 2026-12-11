@@ -217,7 +217,8 @@ export async function POST(request: Request) {
       );
     }
 
-    emailSubject = emailSubject.replace(/[\r\n]+/g, ' ').slice(0, 998);
+    emailSubject = emailSubject.replace(/[\r\n]+/g, ' ');
+    if (emailSubject.length > 998) return NextResponse.json({ detail: 'The personalized email subject exceeds 998 characters.' }, { status: 400 });
     const accessToken = await getFreshAccessToken(user);
     if (!accessToken) return reconnectRequired(user.email);
 

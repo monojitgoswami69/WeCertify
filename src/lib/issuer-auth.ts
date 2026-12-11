@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getAuthenticatedUser, type PublicUser } from './accounts';
 import { ISSUANCE_REQUIRED_HEADER } from './access-role';
-import { unauthorizedResponse } from './server-auth';
+import { changedAccountResponse, unauthorizedResponse } from './server-auth';
 import { log, requestIdOf } from './logger';
 
 export function issuanceRequiredResponse() {
@@ -27,6 +27,8 @@ export async function requireIssuer(request: Request): Promise<
     };
   }
   if (!user) return { denial: unauthorizedResponse() };
+  const changed = changedAccountResponse(request, user.userId);
+  if (changed) return { denial: changed };
   if (!user.canIssueCertificates) return { denial: issuanceRequiredResponse() };
   return { user };
 }

@@ -11,22 +11,20 @@ export interface MailFormatReport {
   hasQr: boolean;
 }
 
-function workerOrigin(): string | null {
-  if (!env.WORKER_URL) return null;
-  return new URL(env.WORKER_URL).origin;
-}
+export class WorkerBusyError extends Error {}
 
 export function mailFormatCheckConfigured(): boolean {
-  return Boolean(workerOrigin() && env.WECERTIFY_WORKER_API_KEY);
+  return Boolean(env.WORKER_URL && env.WECERTIFY_WORKER_API_KEY);
 }
 
 export async function requestMailFormat(eventId: string, userId: string): Promise<MailFormatReport> {
-  const origin = workerOrigin();
+  const origin = env.WORKER_URL;
   if (!origin || !env.WECERTIFY_WORKER_API_KEY) {
     throw new Error('Attachment sizing is not configured.');
   }
   const response = await fetch(`${origin}/internal/mail-format`, {
     method: 'POST',
+    redirect: 'error',
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${env.WECERTIFY_WORKER_API_KEY}`,
@@ -35,6 +33,7 @@ export async function requestMailFormat(eventId: string, userId: string): Promis
     signal: AbortSignal.timeout(60_000),
   });
   const body = await response.json().catch(() => null) as MailFormatReport & { detail?: string } | null;
+  if (response.status === 503 && response.headers.get('X-WeCertify-Render-Busy') === '1') throw new WorkerBusyError('The worker is currently rendering another certificate.');
   if (!response.ok || !body || typeof body.option !== 'string') {
     throw new Error(body?.detail || 'Could not measure this certificate.');
   }

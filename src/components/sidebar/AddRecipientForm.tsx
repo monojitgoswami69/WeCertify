@@ -43,7 +43,7 @@ export function AddRecipientForm() {
 
       const row: Record<string, string> = {};
       for (const h of headers) row[h] = '';
-      row['Name'] = name.trim();
+      row[headers.find((header) => header.toLowerCase() === 'name')!] = name.trim();
       if (email.trim() && headers.find((h) => h.toLowerCase().includes('email'))) {
         row[headers.find((h) => h.toLowerCase().includes('email'))!] = email.trim();
       }

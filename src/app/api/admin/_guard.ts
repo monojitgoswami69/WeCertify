@@ -1,7 +1,6 @@
 import { NextResponse } from 'next/server';
 import { sql } from 'drizzle-orm';
 import { db } from '../../../lib/db';
-import { unauthorizedResponse } from '../../../lib/server-auth';
 import { getAuthenticatedUser } from '../../../lib/accounts';
 import { canManageAccess, type PlatformRole } from '../../../lib/access-role';
 import { log, requestIdOf } from '../../../lib/logger';
@@ -29,13 +28,9 @@ export async function authorizeAdmin(
       ),
     };
   }
-  if (!user || !canManageAccess(user.platformRole)) return { denial: forbiddenResponse() };
+  const expected = request.headers.get('x-certify-account');
+  if (!user || (expected && expected !== user.userId) || !canManageAccess(user.platformRole)) return { denial: forbiddenResponse() };
   return { admin: { userId: user.userId, email: user.email, role: user.platformRole } };
-}
-
-export async function requireAdmin(request: Request): Promise<AdminIdentity | null> {
-  const result = await authorizeAdmin(request);
-  return result.admin ?? null;
 }
 
 export function forbiddenResponse(): NextResponse {
@@ -71,5 +66,3 @@ export async function loadOverview() {
 export function ok(data: unknown): NextResponse {
   return NextResponse.json(data, { headers: { 'Cache-Control': 'no-store' } });
 }
-
-export { unauthorizedResponse };

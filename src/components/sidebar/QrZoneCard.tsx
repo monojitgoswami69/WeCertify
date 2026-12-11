@@ -53,7 +53,14 @@ export function QrZoneCard() {
           <Plus className="w-4 h-4" />
           <span>Add QR Code (Optional)</span>
         </button>
-      )}
+       )}
+
+      {isPlacingQr && templateImage && <button type="button" className="text-xs underline" onClick={() => {
+        const size = Math.max(1, Math.round(Math.min(templateImage.width,templateImage.height)*0.15));
+        pushState(boxes,qrZones);
+        useAppStore.getState().addQrZone((templateImage.width-size)/2,(templateImage.height-size)/2,size);
+        setIsPlacingQr(false);
+      }}>Place QR in center</button>}
 
       {/* List of Placed QR Zones */}
       {qrZones.length > 0 && (

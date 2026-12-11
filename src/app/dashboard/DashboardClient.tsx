@@ -29,11 +29,11 @@ import { useAuthStore } from '../../store/useAuthStore';
 import { canManageAccess } from '../../lib/access-role';
 import { useAppStore } from '../../store/useAppStore';
 import { useHistoryStore } from '../../store/useHistoryStore';
-import { downloadBlob, sanitizeFilename, csvCell } from '../../lib/utils';
+import { downloadBlob, sanitizeFilename } from '../../lib/utils';
 import { WeCertifyHeader } from '../../components/account/WeCertifyHeader';
 import { MailQueueBanner } from '../../components/account/MailQueueBanner';
 import { IssuerWorkspace } from '../../components/account/IssuerWorkspace';
-import { apiFetch, fetchEventDesign } from '../../lib/api-client';
+import { apiFetch, fetchEventDesign, fetchEventParticipants, getAuthToken } from '../../lib/api-client';
 import { emailIssuedCertificate, renderIssuedPdf } from '../../lib/issued-certificate';
 import { buildVerifyUrlFor } from '../../lib/verification-links';
 import { EventRecipients } from './EventRecipients';
@@ -71,6 +71,8 @@ function DashboardContent() {
   // Search & Status filters within detailed participant view
   const [participantSearchQuery, setParticipantSearchQuery] = useState('');
   const [participantStatusFilter, setParticipantStatusFilter] = useState<'all' | 'issued' | 'revoked'>('all');
+  const [page, setPage] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
 
   // Revoking state for row-level spinners
   const [updatingCertId, setUpdatingCertId] = useState<string | null>(null);
@@ -108,7 +110,7 @@ function DashboardContent() {
         prev.map((e) => (e.eventId === data.event.id ? { ...e, trackScans: data.event.trackScans, validThrough: data.event.validThrough } : e))
       );
     } catch (err) {
-      console.warn('[Dashboard] event settings update failed:', err);
+      setCertificateNotice({ text: err instanceof Error ? err.message : 'Could not save the event settings.', error: true });
     } finally {
       setEventSettingsSaving(false);
     }
@@ -135,7 +137,7 @@ function DashboardContent() {
       });
 
       if (res.status === 401) {
-        logout();
+        await logout();
         router.push('/login');
         return;
       }
@@ -174,22 +176,24 @@ function DashboardContent() {
       ? previous : localSummary ?? null);
 
     try {
-      const query = new URLSearchParams({ [byId ? 'eventId' : 'event']: key, includeRowData: 'true' });
+      const query = new URLSearchParams({ [byId ? 'eventId' : 'event']: key, page: String(page), search: participantSearchQuery, status: participantStatusFilter });
       const response = await apiFetch(`/api/dashboard?${query}`, {
         signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]),
         cache: 'no-store',
       });
       if (controller.signal.aborted) return;
       if (response.status === 401) {
-        logout();
+        await logout();
         router.push('/login');
         return;
       }
-      const data = await response.json().catch(() => ({}));
+      const data = await response.json();
       if (!response.ok) throw new Error(data.detail || 'Failed to load event details');
+      if (!data.event || !Array.isArray(data.participants)) throw new Error('Event details were incomplete. Refresh to try again.');
       if (controller.signal.aborted) return;
       setDetailedEventSummary(data.event);
       setParticipants(data.participants || []);
+      setHasMore(data.hasMore === true);
       if (!byId && data.event.eventId) router.replace(`/dashboard?eventId=${data.event.eventId}`, { scroll: false });
     } catch (error) {
       if (!controller.signal.aborted) setDetailsError(error instanceof Error ? error.message : 'Failed to load event details');
@@ -199,12 +203,16 @@ function DashboardContent() {
         inFlightDetailsRef.current = null;
       }
     }
-  }, [logout, router]);
+  }, [logout, router, page, participantSearchQuery, participantStatusFilter]);
 
   useEffect(() => {
     setParticipantSearchQuery('');
     setParticipantStatusFilter('all');
+    setPage(0);
     setCertificateNotice(null);
+  }, [selectedEventKey]);
+
+  useEffect(() => {
     if (!selectedEventKey) {
       inFlightDetailsRef.current?.controller.abort();
       inFlightDetailsRef.current = null;
@@ -223,7 +231,7 @@ function DashboardContent() {
 
   async function handleCertificateAction(cert: DashboardParticipant, action: 'download' | 'email') {
     const eventId = detailedEventSummary?.eventId;
-    if (!eventId || !cert.renderFields || workingCertificate) return;
+    if (!eventId || !cert.hasRenderFields || workingCertificate) return;
     if (action === 'email') {
       if (!cert.recipientEmail || cert.mailStatus === 'unknown' || cert.mailStatus === 'sending') return;
       if (!window.confirm(cert.mailStatus === 'accepted'
@@ -233,16 +241,21 @@ function DashboardContent() {
     setCertificateNotice(null);
     setWorkingCertificate(cert.id);
     try {
-      const { design, event, mailPreferences } = await fetchEventDesign(eventId);
+      const [{ design, event, mailPreferences }, [full]] = await Promise.all([fetchEventDesign(eventId), fetchEventParticipants(eventId, cert.id)]);
+      if (!full?.renderFields || full.status === 'revoked') throw new Error('This certificate is no longer available.');
+      if (action === 'email' && (cert.mailVersion !== full.mailVersion || cert.mailStatus !== full.mailStatus || cert.recipientEmail !== full.recipientEmail)) {
+        throw new Error('Delivery changed since you opened this event. Review its current status before sending.');
+      }
+      cert = full;
       if (!design || !event.designLocked) throw new Error('The original design is unavailable.');
       const recipient = { id: cert.id, name: cert.recipientName };
       if (action === 'email') {
-        const result = await emailIssuedCertificate(design, cert.renderFields, {
+        const result = await emailIssuedCertificate(design, full.renderFields, {
           ...recipient, email: cert.recipientEmail!, resendVersion: cert.mailStatus === 'accepted' ? cert.mailVersion ?? undefined : undefined,
         }, event.name, mailPreferences, cert.rowData);
         setCertificateNotice({ text: result.message, error: result.status !== 'success' });
       } else {
-        const pdf = await renderIssuedPdf(design, cert.renderFields, recipient);
+        const pdf = await renderIssuedPdf(design, full.renderFields, recipient);
         downloadBlob(pdf.pdfBlob, `${pdf.filename}.pdf`);
       }
     } catch (error) {
@@ -268,7 +281,24 @@ function DashboardContent() {
     }
   };
 
-  // Revoke or Reinstate Certificate
+  async function changeVisibility(cert: DashboardParticipant) {
+    const hidden = !cert.publicNameHidden;
+    if (!window.confirm(hidden ? 'Withhold the public recipient name and download? This link will still verify.' : 'Show the original name and certificate publicly on this link?')) return;
+    setWorkingCertificate(cert.id);
+    try {
+      const response = await apiFetch(`/api/certificates/${cert.id}/visibility`, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ hidden }),
+      });
+      if (!response.ok) throw new Error('Could not save the visibility setting.');
+      setParticipants(rows => rows.map(row => row.id === cert.id ? { ...row, publicNameHidden: hidden } : row));
+      setCertificateNotice({ text: hidden ? 'Public name and download withheld.' : 'Public display restored.', error: false });
+    } catch (error) {
+      setCertificateNotice({ text: error instanceof Error ? error.message : 'Could not update visibility.', error: true });
+    } finally {
+      setWorkingCertificate(null);
+    }
+  }
+
   const handleToggleRevoke = async (cert: DashboardParticipant) => {
 
     const isCurrentlyRevoked = cert.status === 'revoked';
@@ -335,37 +365,15 @@ function DashboardContent() {
   };
 
   // Export Event CSV
-  const handleExportEventCsv = () => {
-    if (!detailedEventSummary || participants.length === 0) return;
-
-    const headers = [
-      '#',
-      'Certificate ID',
-      'Recipient Name',
-      'Recipient Email',
-      'Status',
-      'Issued At',
-      'Template Name',
-      'Verification URL',
-    ];
-
-    const rows = participants.map((cert, idx) => {
-      return [
-        (idx + 1).toString(),
-        csvCell(cert.id),
-        csvCell(cert.recipientName || ''),
-        csvCell(cert.recipientEmail || ''),
-        csvCell(cert.status.toUpperCase()),
-        csvCell(cert.issuedAt),
-        csvCell(cert.templateName || ''),
-        csvCell(buildVerifyUrlFor(cert.id, detailedEventSummary.verificationOrigin)),
-      ];
-    });
-
-    const csvContent = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const filename = `event_${sanitizeFilename(detailedEventSummary.eventName)}_${new Date().toISOString().split('T')[0]}.csv`;
-    downloadBlob(blob, filename);
+  const handleExportEventCsv = async () => {
+    if (!detailedEventSummary?.eventId) return;
+    const url = `/api/dashboard?eventId=${detailedEventSummary.eventId}&export=csv`;
+    if (!getAuthToken()) { const link = document.createElement('a'); link.href = url; link.download = ''; link.click(); return; }
+    try {
+      const response = await apiFetch(url);
+      if (!response.ok) throw new Error();
+      downloadBlob(await response.blob(), `event_${sanitizeFilename(detailedEventSummary.eventName)}.csv`);
+    } catch { setCertificateNotice({ text: 'Could not export the roster.', error: true }); }
   };
 
   // Fresh Studio entry: Reset state completely so no stale session lingers
@@ -393,19 +401,6 @@ function DashboardContent() {
 
   // Status counts for participant tabs in detailed view
   const { totalParticipantCount, activeParticipantCount, revokedParticipantCount } = useMemo(() => {
-    if (participants.length > 0) {
-      let active = 0;
-      let revoked = 0;
-      for (const p of participants) {
-        if (p.status === 'revoked') revoked++;
-        else active++;
-      }
-      return {
-        totalParticipantCount: participants.length,
-        activeParticipantCount: active,
-        revokedParticipantCount: revoked,
-      };
-    }
     return {
       totalParticipantCount: detailedEventSummary?.certificateCount ?? 0,
       activeParticipantCount: detailedEventSummary?.activeCount ?? 0,
@@ -508,7 +503,7 @@ function DashboardContent() {
                 <button
                   type="button"
                   onClick={handleExportEventCsv}
-                  disabled={participants.length === 0}
+                  disabled={!detailedEventSummary?.certificateCount}
                   className="h-9 inline-flex items-center gap-1.5 px-3 bg-white hover:bg-slate-100 text-slate-800 hover:text-slate-900 border border-[#E5DAC3] rounded-lg text-sm font-semibold transition-all cursor-pointer shadow-2xs hover:shadow-xs active:scale-[0.98] disabled:opacity-50"
                 >
                   <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
@@ -595,13 +590,13 @@ function DashboardContent() {
             )}
             {detailedEventSummary?.eventId && detailedEventSummary.designLocked && (
               <EventMailQueue key={detailedEventSummary.eventId} eventId={detailedEventSummary.eventId}
-                senderEmail={senderEmail} participants={participants} onChange={() => fetchEventDetails(detailedEventSummary.eventId!)} />
+                 senderEmail={senderEmail} onChange={() => fetchEventDetails(detailedEventSummary.eventId!)} />
             )}
 
             {detailedEventSummary?.eventId && (
               <EventRecipients key={detailedEventSummary.eventId} eventId={detailedEventSummary.eventId}
                 eventName={detailedEventSummary.eventName} designLocked={Boolean(detailedEventSummary.designLocked)}
-                participants={participants} onChange={() => fetchEventDetails(detailedEventSummary.eventId!)} />
+                onChange={() => fetchEventDetails(detailedEventSummary.eventId!)} />
             )}
             {certificateNotice && <p role="status" className={`text-sm ${certificateNotice.error ? 'text-red-700' : 'text-slate-700'}`}>{certificateNotice.text}</p>}
 
@@ -619,7 +614,7 @@ function DashboardContent() {
                 <input
                   type="text"
                   value={participantSearchQuery}
-                  onChange={(e) => setParticipantSearchQuery(e.target.value)}
+                  onChange={(e) => { setPage(0); setParticipantSearchQuery(e.target.value); }}
                   placeholder="Filter by name, email, or cert ID..."
                   aria-label="Filter participants"
                   className="form-control-text min-h-11 w-full rounded-md border border-stone-400 bg-white pr-3 pl-8.5 text-slate-900 placeholder:text-stone-600 focus-visible:outline-2 focus-visible:outline-primary-600 sm:min-h-9"
@@ -628,7 +623,7 @@ function DashboardContent() {
 
               <div className="flex items-center gap-1 text-xs w-full sm:w-auto">
                 <button
-                  onClick={() => setParticipantStatusFilter('all')}
+                   onClick={() => { setPage(0); setParticipantStatusFilter('all'); }}
                   className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
                     participantStatusFilter === 'all'
                       ? 'bg-slate-900 text-white'
@@ -638,7 +633,7 @@ function DashboardContent() {
                   All ({totalParticipantCount})
                 </button>
                 <button
-                  onClick={() => setParticipantStatusFilter('issued')}
+                   onClick={() => { setPage(0); setParticipantStatusFilter('issued'); }}
                   className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
                     participantStatusFilter === 'issued'
                       ? 'bg-emerald-700 text-white'
@@ -648,7 +643,7 @@ function DashboardContent() {
                   Active ({activeParticipantCount})
                 </button>
                 <button
-                  onClick={() => setParticipantStatusFilter('revoked')}
+                   onClick={() => { setPage(0); setParticipantStatusFilter('revoked'); }}
                   className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
                     participantStatusFilter === 'revoked'
                       ? 'bg-red-700 text-white'
@@ -661,6 +656,9 @@ function DashboardContent() {
             </div>
 
             {/* Detailed Table Directly On Page */}
+            {(page > 0 || hasMore) && <nav aria-label="Recipient pages" className="flex gap-4 text-sm">
+              <button disabled={!page || loadingDetails} onClick={() => setPage(p => p-1)}>Previous</button><span>Page {page+1}</span>
+              <button disabled={!hasMore || loadingDetails} onClick={() => setPage(p => p+1)}>Next</button></nav>}
             <div className="border-2 border-[#E5DAC3] rounded-xl overflow-hidden bg-white shadow-2xs">
               {loadingDetails ? (
                 <div className="py-6 px-3.5 space-y-2.5">
@@ -756,14 +754,16 @@ function DashboardContent() {
                               )}
                             </td>
                             <td className="py-2 px-3 text-right whitespace-nowrap">
-                              {cert.renderFields && !isRevoked && (
+                              {cert.hasRenderFields && !isRevoked && (
                                 <button type="button" onClick={() => void handleCertificateAction(cert, 'download')}
                                   disabled={Boolean(workingCertificate)} aria-label={`Download certificate for ${cert.recipientName}`}
                                   className="mr-2 text-slate-600 hover:text-slate-900 disabled:opacity-50">
                                   <Download className="inline h-4 w-4" />
                                 </button>
                               )}
-                              {cert.renderFields && !isRevoked && cert.recipientEmail && cert.mailStatus !== 'unknown' && cert.mailStatus !== 'sending' && (
+                              {!isStatic && !isRevoked && <button type="button" className="mr-2 underline" disabled={Boolean(workingCertificate)} onClick={() => void changeVisibility(cert)}>
+                                {cert.publicNameHidden ? 'Show public details' : 'Hide public details'}</button>}
+                              {cert.hasRenderFields && !isRevoked && cert.recipientEmail && cert.mailStatus !== 'unknown' && cert.mailStatus !== 'sending' && (
                                 <button type="button" onClick={() => void handleCertificateAction(cert, 'email')}
                                   disabled={Boolean(workingCertificate)} aria-label={`${cert.mailStatus === 'accepted' ? 'Resend' : 'Email'} certificate to ${cert.recipientName}`}
                                   className="mr-2 text-slate-600 hover:text-slate-900 disabled:opacity-50">

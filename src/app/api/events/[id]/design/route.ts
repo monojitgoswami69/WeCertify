@@ -1,4 +1,8 @@
 import { legacyVerificationOrigin } from '../../../../../lib/verification-links';
+import { issuedLayout } from '../../../../../lib/font-face';
+import { pinIssuedFonts } from '../../../../../lib/issued-fonts';
+import { browserArtworkUrl, createSignedR2ObjectUrl, extractR2TemplateKey } from '../../../../../lib/r2-storage';
+import { buildSignedTemplateAssetUrl, templateImageDigestHex } from '../../../../../lib/server-auth';
 import { createHash } from 'node:crypto';
 import { and, desc, eq, isNull, sql } from 'drizzle-orm';
 import { NextResponse } from 'next/server';
@@ -6,6 +10,7 @@ import { certificates, events, templates } from '../../../../../db/schema';
 import { requireIssuer } from '../../../../../lib/issuer-auth';
 import { db } from '../../../../../lib/db';
 import { freezeRenderFields } from '../../../../../lib/render-fields';
+import { readObjectBody } from '../../../../../lib/request-body';
 import { readIssuedDesign } from '../../../../../lib/event-design-validation';
 import { eventCertificatesWhere, findOwnedEvent } from '../../../../../lib/event-records';
 import { log, requestIdOf } from '../../../../../lib/logger';
@@ -45,8 +50,13 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     const result = await fetchDesign(user.userId, (await params).id);
     if (!result) return NextResponse.json({ detail: 'Event not found' }, { status: 404 });
     const design = result.design && {
-      ...result.design, verificationOrigin: result.design.verificationOrigin ?? legacyVerificationOrigin(request),
+      ...result.design, layoutConfig: issuedLayout(result.design), verificationOrigin: result.design.verificationOrigin ?? legacyVerificationOrigin(request),
     };
+    if (design && extractR2TemplateKey(design.imageData)) {
+      const privatePath = result.event.designLocked ? buildSignedTemplateAssetUrl(result.event.id, 'full', templateImageDigestHex(design.imageData))
+        : createSignedR2ObjectUrl('GET', extractR2TemplateKey(design.imageData)!);
+      design.imageData = browserArtworkUrl(design.imageData, privatePath);
+    }
     return NextResponse.json({ ...result, design }, { headers: { 'Cache-Control': 'private, no-store' } });
   } catch (error) {
     log.error('event-design', 'Failed to load design', { requestId: requestIdOf(request) }, error);
@@ -59,19 +69,22 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   if (!mutationAllowed(request)) return forbiddenCsrfResponse();
   const { user, denial } = await requireIssuer(request);
   if (denial) return denial;
-  const body = await request.json().catch(() => null);
+  const { body, denial: invalid } = await readObjectBody(request, 2048);
+  if (invalid) return invalid;
   if (typeof body?.revision !== 'string') return NextResponse.json({ detail: 'Review the original design first' }, { status: 400 });
 
   try {
     const id = (await params).id;
     const result = await fetchDesign(user.userId, id);
     if (!result) return NextResponse.json({ detail: 'Event not found' }, { status: 404 });
-    const { event, design, revision } = result;
-    if (event.designLocked) return NextResponse.json({ success: true });
-    if (!design || !revision || body.revision !== revision) {
+    const { event, revision } = result;
+    if (event.designLocked) return NextResponse.json({ detail: 'This design was already confirmed. Reload the issued event.' }, { status: 409 });
+    if (!result.design || !revision || body.revision !== revision) {
       return NextResponse.json({ detail: 'The saved design changed. Review it again before confirming.' }, { status: 409 });
     }
 
+    const design = { ...result.design, verificationOrigin: legacyVerificationOrigin(request), issuedBy: user.issuedByName || user.name,
+      fontAssets: await pinIssuedFonts(result.design.layoutConfig) };
     const rows = await db.select({ id: certificates.id, row: certificates.rowData }).from(certificates)
       .where(eventCertificatesWhere(user.userId, id));
     const updates = [];
@@ -89,10 +102,11 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
             AND ${events.userId} = ${user.userId} AND ${events.issuedDesign} = ${JSON.stringify(design)}::jsonb)
       `));
     }
-    await db.batch([
-      db.update(events).set({ issuedDesign: design }).where(and(eq(events.id, id), eq(events.userId, user.userId), isNull(events.issuedDesign))),
+    const [[confirmed]] = await db.batch([
+      db.update(events).set({ issuedDesign: design }).where(and(eq(events.id, id), eq(events.userId, user.userId), isNull(events.issuedDesign))).returning({ id: events.id }),
       ...updates,
     ]);
+    if (!confirmed) return NextResponse.json({ detail: 'Another confirmation won. Reload the issued event.' }, { status: 409 });
     return NextResponse.json({ success: true });
   } catch (error) {
     log.error('event-design', 'Failed to confirm the original design', { requestId: requestIdOf(request) }, error);

@@ -2,13 +2,17 @@
   "name": "wecertify-next",
   "version": "1.0.0",
   "private": true,
+  "overrides": {
+    "@esbuild-kit/core-utils": {
+      "esbuild": "0.25.12"
+    }
+  },
   "engines": {
-    "node": ">=20.9"
+    "node": "^22.12.0 || ^24.0.0 || >=26.0.0"
   },
   "scripts": {
-    "predev": "node scripts/build-fonts.mjs",
+    "fonts:update": "node scripts/build-fonts.mjs",
     "dev": "next dev",
-    "prebuild": "node scripts/build-fonts.mjs",
     "build": "next build",
     "heroku-postbuild": "npm ci --include=dev --prefix worker && npm run build --prefix worker && npm prune --omit=dev --prefix worker",
     "start": "next start",
@@ -17,6 +21,8 @@
     "test:watch": "vitest",
     "test:e2e": "node scripts/e2e-smoke.mjs",
     "test:e2e:local": "node scripts/e2e-local.mjs",
+    "test:e2e:browser": "node scripts/e2e-local.mjs --browser",
+    "test:restore": "node scripts/e2e-local.mjs --restore",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:push": "drizzle-kit push",
@@ -26,25 +32,27 @@
     "db:drop": "drizzle-kit drop",
     "db:backup": "node scripts/backup-db.mjs",
     "db:restore": "node scripts/restore-db.mjs",
+    "db:check-artwork": "node scripts/check-artwork.mjs",
     "generate:benchmark": "node scripts/generate-benchmark-csv.mjs"
   },
   "dependencies": {
-    "@neondatabase/serverless": "^1.1.0",
+    "@neondatabase/serverless": "^1.2.2",
     "@react-oauth/google": "^0.13.5",
-    "client-zip": "^2.5.0",
+    "client-zip": "^2.6.0",
     "clsx": "^2.1.1",
-    "drizzle-orm": "^0.45.2",
-    "google-auth-library": "^11.0.2",
+    "drizzle-orm": "^0.45.4",
+    "google-auth-library": "^11.3.4",
     "jsonwebtoken": "^9.0.3",
     "jspdf": "^4.2.1",
-    "lucide-react": "^1.31.0",
-    "next": "^16.4.3",
-    "nodemailer": "^10.1.1",
+    "lucide-react": "^1.88.0",
+    "next": "^16.5.1",
+    "nodemailer": "^10.6.4",
+    "pg": "^8.23.1",
     "qrcode": "^1.5.4",
-    "react": "^19.2.8",
-    "react-dom": "^19.2.8",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "zod": "^4.6.7",
-    "zustand": "^5.0.15"
+    "zustand": "^5.1.0"
   },
   "devDependencies": {
     "@electric-sql/pglite": "0.6.0",
@@ -57,6 +65,7 @@
     "@types/react-dom": "^19.2.3",
     "dotenv": "^17.4.2",
     "drizzle-kit": "^0.31.10",
+    "playwright": "^1.65.2",
     "postcss": "^8.5.26",
     "tailwindcss": "^4.3.3",
     "typescript": "^5.9.3",

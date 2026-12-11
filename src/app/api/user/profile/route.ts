@@ -1,7 +1,8 @@
 import { log, requestIdOf } from '../../../../lib/logger';
+import { readObjectBody } from '../../../../lib/request-body';
 import { NextResponse } from 'next/server';
 import { mutationAllowed, forbiddenCsrfResponse } from '../../../../lib/server-auth';
-import { unauthorizedResponse } from '../../../../lib/server-auth';
+import { changedAccountResponse, unauthorizedResponse } from '../../../../lib/server-auth';
 import { getAuthenticatedUser, toPublicUser, updateUserProfile } from '../../../../lib/accounts';
 
 export async function PATCH(request: Request) {
@@ -17,13 +18,11 @@ export async function PATCH(request: Request) {
     );
   }
   if (!user) return unauthorizedResponse('Invalid or expired token');
+  const changed = changedAccountResponse(request, user.userId);
+  if (changed) return changed;
 
-  let body: { name?: unknown; issuedByName?: unknown };
-  try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json({ detail: 'Invalid request body' }, { status: 400 });
-  }
+  const { body, denial } = await readObjectBody(request, 2048);
+  if (denial) return denial;
 
   if (body.name !== undefined && typeof body.name !== 'string') {
     return NextResponse.json({ detail: 'Name must be text' }, { status: 400 });

@@ -6,7 +6,7 @@
 import { create } from 'zustand';
 import { useAppStore } from './useAppStore';
 import { useHistoryStore } from './useHistoryStore';
-import { getAuthToken } from '../lib/api-client';
+import { apiFetch, bindApiAccount, getAuthToken } from '../lib/api-client';
 import type { PlatformRole } from '../lib/access-role';
 
 const API_BASE = '/api';
@@ -24,38 +24,20 @@ function isUserProfile(value: unknown): value is UserProfile {
   return typeof user.userId === 'string' && typeof user.email === 'string' && typeof user.name === 'string';
 }
 
-function persistUser(user: UserProfile) {
-  const serialized = JSON.stringify(user);
-  // The session token lives in an HttpOnly cookie; only the non-sensitive
-  // profile cache is kept for fast UI restore on the next load.
-  if (localStorage.getItem(USER_INFO_KEY)) localStorage.setItem(USER_INFO_KEY, serialized);
-  else sessionStorage.setItem(USER_INFO_KEY, serialized);
-}
-
-function storeSession(_token: string, user: UserProfile, rememberMe: boolean, rememberedEmail: string) {
-  const serialized = JSON.stringify(user);
-  localStorage.removeItem(TOKEN_KEY);
-  sessionStorage.removeItem(SESSION_TOKEN_KEY);
-  if (rememberMe) {
-    localStorage.setItem(USER_INFO_KEY, serialized);
-    localStorage.setItem(REMEMBERED_USER_KEY, rememberedEmail);
-    sessionStorage.removeItem(USER_INFO_KEY);
-  } else {
-    sessionStorage.setItem(USER_INFO_KEY, serialized);
-    localStorage.removeItem(USER_INFO_KEY);
-    localStorage.removeItem(REMEMBERED_USER_KEY);
-  }
+function storeSession(user: UserProfile, rememberMe: boolean, rememberedEmail: string) {
+  bindApiAccount(user.userId);
+  try {
+    if (rememberMe) localStorage.setItem(REMEMBERED_USER_KEY, rememberedEmail);
+    else localStorage.removeItem(REMEMBERED_USER_KEY);
+  } catch { /* Cookies still work when local storage is disabled. */ }
 }
 
 function clearLocalSession() {
-  localStorage.removeItem(TOKEN_KEY);
-  localStorage.removeItem(USER_INFO_KEY);
-  localStorage.removeItem('credify_auth_token');
-  localStorage.removeItem('credify_user_info');
-  sessionStorage.removeItem(SESSION_TOKEN_KEY);
-  sessionStorage.removeItem(USER_INFO_KEY);
-  sessionStorage.removeItem('credify_session_token');
-  sessionStorage.removeItem('credify_user_info');
+  bindApiAccount(null);
+  try {
+    for (const key of [TOKEN_KEY, USER_INFO_KEY, 'credify_auth_token', 'credify_user_info']) localStorage.removeItem(key);
+    for (const key of [SESSION_TOKEN_KEY, USER_INFO_KEY, 'credify_session_token', 'credify_user_info']) sessionStorage.removeItem(key);
+  } catch { /* Private state in memory must be cleared regardless. */ }
   // Note: REMEMBERED_USER_KEY is kept so returning users have their username prefilled
   // Drop the previous user's workspace and Gmail connection so they never leak to the next session
   useAppStore.getState().reset();
@@ -82,13 +64,12 @@ export interface UserProfile {
 interface AuthState {
   isAuthenticated: boolean;
   isLoading: boolean;
-  token: string | null;
   user: UserProfile | null;
 
   login: (email: string, password: string, rememberMe: boolean) => Promise<boolean>;
   loginWithGoogle: (credential?: string, accessToken?: string, rememberMe?: boolean) => Promise<boolean>;
   updateProfile: (patch: { name?: string; issuedByName?: string }) => Promise<void>;
-  logout: () => void;
+  logout: () => Promise<void>;
   checkAuth: () => Promise<boolean>;
   initialize: () => void;
 }
@@ -96,7 +77,6 @@ interface AuthState {
 export const useAuthStore = create<AuthState>((set, get) => ({
   isAuthenticated: false,
   isLoading: true,
-  token: null,
   user: null,
 
   login: async (email: string, password: string, rememberMe: boolean): Promise<boolean> => {
@@ -110,13 +90,15 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     if (!response.ok) throw new Error(await readError(response, 'Invalid email or password'));
 
     const data = await response.json();
-    if (!isUserProfile(data.user) || typeof data.token !== 'string') {
+    if (!isUserProfile(data.user)) {
       throw new Error('Sign-in response was incomplete');
     }
     authRevision++;
     inFlightVerifyPromise = null;
-    storeSession(data.token, data.user, rememberMe, email);
-    set({ isAuthenticated: true, token: data.token, user: data.user, isLoading: false });
+    clearLocalSession();
+    storeSession(data.user, rememberMe, email);
+    set({ isAuthenticated: true, user: data.user, isLoading: false });
+    sessionChannel?.postMessage('changed');
     return true;
   },
 
@@ -131,50 +113,41 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     if (!response.ok) throw new Error(await readError(response, 'Google sign-in failed'));
 
     const data = await response.json();
-    if (!isUserProfile(data.user) || typeof data.token !== 'string') {
+    if (!isUserProfile(data.user)) {
       throw new Error('Google sign-in response was incomplete');
     }
     authRevision++;
     inFlightVerifyPromise = null;
-    storeSession(data.token, data.user, rememberMe, data.user.email);
-    set({ isAuthenticated: true, token: data.token, user: data.user, isLoading: false });
+    clearLocalSession();
+    storeSession(data.user, rememberMe, data.user.email);
+    set({ isAuthenticated: true, user: data.user, isLoading: false });
+    sessionChannel?.postMessage('changed');
     return true;
   },
 
   updateProfile: async (patch) => {
-    if (!get().isAuthenticated) throw new Error('You are not signed in');
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-      'X-Certify-Request': '1',
-    };
-    const legacyToken = typeof window !== 'undefined' ? getAuthToken() : null;
-    if (legacyToken) headers.Authorization = `Bearer ${legacyToken}`;
-    const response = await fetch(`${API_BASE}/user/profile`, {
+    const owner = get().user?.userId;
+    if (!owner) throw new Error('You are not signed in');
+    const response = await apiFetch(`${API_BASE}/user/profile`, {
       method: 'PATCH',
-      credentials: 'same-origin',
-      headers,
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(patch),
     });
     if (!response.ok) throw new Error(await readError(response, 'Failed to update profile'));
     const data = await response.json();
     if (!isUserProfile(data.user)) throw new Error('Profile response was incomplete');
-    persistUser(data.user);
+    if (get().user?.userId !== owner || data.user.userId !== owner) throw new Error('The signed-in account changed.');
     set({ user: data.user });
   },
 
-  logout: () => {
-    // Invalidate every session issued before now (server-side) and clear the
-    // HttpOnly cookie, best-effort — the local reset below proceeds regardless.
-    const headers: Record<string, string> = { 'X-Certify-Request': '1' };
-    const legacyToken = typeof window !== 'undefined' ? getAuthToken() : null;
-    if (legacyToken) headers.Authorization = `Bearer ${legacyToken}`;
-    fetch(`${API_BASE}/auth/logout`, { method: 'POST', credentials: 'same-origin', headers }).catch(
-      () => undefined
-    );
+  logout: async () => {
+    const response = await apiFetch(`${API_BASE}/auth/logout`, { method: 'POST' });
+    if (!response.ok && response.status !== 401) throw new Error('Could not confirm sign-out. Try again.');
     authRevision++;
     inFlightVerifyPromise = null;
     clearLocalSession();
-    set({ isAuthenticated: false, token: null, user: null, isLoading: false });
+    set({ isAuthenticated: false, user: null, isLoading: false });
+    sessionChannel?.postMessage('changed');
   },
 
   checkAuth: async (): Promise<boolean> => {
@@ -191,14 +164,15 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         if (revision !== authRevision) return get().isAuthenticated;
         if (response.status === 401 || response.status === 403) {
           clearLocalSession();
-          set({ isAuthenticated: false, token: null, user: null, isLoading: false });
+          set({ isAuthenticated: false, user: null, isLoading: false });
           return false;
         }
         if (response.ok) {
           const data = await response.json();
           if (revision !== authRevision) return get().isAuthenticated;
           if (isUserProfile(data.user)) {
-            persistUser(data.user);
+            if (get().user && get().user?.userId !== data.user.userId) clearLocalSession();
+            bindApiAccount(data.user.userId);
             set({ isAuthenticated: true, isLoading: false, user: data.user });
             return true;
           }
@@ -222,3 +196,12 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     await get().checkAuth();
   },
 }));
+
+const sessionChannel = typeof window !== 'undefined' && typeof BroadcastChannel === 'function' ? new BroadcastChannel('certify-session') : null;
+sessionChannel?.addEventListener('message', () => {
+  authRevision++;
+  inFlightVerifyPromise = null;
+  clearLocalSession();
+  useAuthStore.setState({ user: null, isAuthenticated: false, isLoading: true });
+  void useAuthStore.getState().checkAuth();
+});

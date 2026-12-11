@@ -2,9 +2,10 @@ import { NextResponse } from 'next/server';
 import { mutationAllowed, forbiddenCsrfResponse } from '../../../../lib/server-auth';
 import { OAuth2Client } from 'google-auth-library';
 import { createSessionToken, appendSessionCookie } from '../../../../lib/server-auth';
-import { toPublicUser, upsertGoogleUser } from '../../../../lib/accounts';
+import { GoogleSubjectMismatch, toPublicUser, upsertGoogleUser } from '../../../../lib/accounts';
 import { checkRateLimit, getClientIp } from '../../../../lib/rate-limit';
 import { env, googleClientId } from '../../../../lib/env';
+import { readObjectBody } from '../../../../lib/request-body';
 import { getPlatformPermissions, ensureSuperAdminRow } from '../../../../lib/platform-access';
 import { log, requestIdOf } from '../../../../lib/logger';
 
@@ -12,6 +13,7 @@ const GOOGLE_CLIENT_ID = googleClientId();
 const client = new OAuth2Client(GOOGLE_CLIENT_ID);
 
 interface GoogleIdentity {
+  subject: string;
   email: string;
   name: string;
   picture: string;
@@ -22,8 +24,9 @@ class GoogleVerificationUnavailable extends Error {}
 async function identityFromIdToken(credential: string): Promise<GoogleIdentity | null> {
   const ticket = await client.verifyIdToken({ idToken: credential, audience: GOOGLE_CLIENT_ID });
   const payload = ticket.getPayload();
-  if (!payload?.email || payload.email_verified !== true) return null;
+  if (!payload?.email || payload.email_verified !== true || !payload.sub) return null;
   return {
+    subject: payload.sub,
     email: payload.email,
     name: payload.name || payload.email.split('@')[0],
     picture: payload.picture || '',
@@ -36,7 +39,7 @@ async function identityFromIdToken(credential: string): Promise<GoogleIdentity |
  */
 async function identityFromAccessToken(accessToken: string): Promise<GoogleIdentity | null> {
   const infoRes = await fetch(
-    `https://oauth2.googleapis.com/tokeninfo?access_token=${encodeURIComponent(accessToken)}`
+    `https://oauth2.googleapis.com/tokeninfo?access_token=${encodeURIComponent(accessToken)}`, { signal: AbortSignal.timeout(10000), redirect: 'error' }
   );
   if (!infoRes.ok) {
     if (infoRes.status === 400 || infoRes.status === 401 || infoRes.status === 403) return null;
@@ -47,10 +50,17 @@ async function identityFromAccessToken(accessToken: string): Promise<GoogleIdent
   if (!info.email || String(info.email_verified) !== 'true') return null;
 
   const userRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+    signal: AbortSignal.timeout(10000), redirect: 'error',
     headers: { Authorization: `Bearer ${accessToken}` },
   });
-  const user = userRes.ok ? await userRes.json() : {};
+  if (!userRes.ok) {
+    if (userRes.status >= 500 || userRes.status === 429) throw new GoogleVerificationUnavailable();
+    return null;
+  }
+  const user = await userRes.json();
+  if (typeof user.sub !== 'string' || !user.sub || user.email?.toLowerCase() !== info.email.toLowerCase()) return null;
   return {
+    subject: user.sub,
     email: info.email,
     name: user.name || info.email.split('@')[0],
     picture: user.picture || '',
@@ -75,13 +85,9 @@ export async function POST(request: Request) {
     return NextResponse.json({ detail: 'Sign-in is not configured' }, { status: 503 });
   }
 
-  let body: { credential?: unknown; accessToken?: unknown; rememberMe?: unknown };
-  try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json({ detail: 'Invalid request body' }, { status: 400 });
-  }
-  if (!body || typeof body !== 'object') {
+  const { body, denial } = await readObjectBody(request, 16_384);
+  if (denial) return denial;
+  if (body.rememberMe !== undefined && typeof body.rememberMe !== 'boolean') {
     return NextResponse.json({ detail: 'Invalid request body' }, { status: 400 });
   }
   const { credential, accessToken } = body;
@@ -101,7 +107,7 @@ export async function POST(request: Request) {
     // Google library error messages may include an entire token or its claims.
     // Use them only to classify the failure. Log fixed labels instead.
     const message = error instanceof Error ? error.message : '';
-    const unavailable = error instanceof GoogleVerificationUnavailable || error instanceof TypeError ||
+    const unavailable = error instanceof GoogleVerificationUnavailable || error instanceof TypeError || (error instanceof Error && error.name === 'TimeoutError') ||
       message.startsWith('Failed to retrieve verification certificates:');
     const audienceMismatch = message.startsWith('Wrong recipient, payload audience');
     const reason = unavailable ? 'verification_unavailable' : audienceMismatch ? 'client_id_mismatch' : 'invalid_credential';
@@ -151,13 +157,13 @@ export async function POST(request: Request) {
     );
 
     const response = NextResponse.json({
-      token,
       user,
       message: 'Google Sign-In successful',
     }, { headers });
     appendSessionCookie(response, token, rememberMe);
     return response;
   } catch (error) {
+    if (error instanceof GoogleSubjectMismatch) return NextResponse.json({ detail: 'This Google account does not match the registered organizer.' }, { status: 403, headers });
     log.error('auth', 'WeCertify could not complete Google sign-in', { requestId, stage }, error);
     return NextResponse.json(
       { detail: `WeCertify could not complete sign-in. Try again or share reference ${requestId} with the administrator.` },

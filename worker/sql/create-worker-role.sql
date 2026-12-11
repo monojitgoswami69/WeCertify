@@ -51,3 +51,4 @@ GRANT UPDATE (mail_attempts)
 
 -- Worker queues and retries platform notices (access changes and batch status).
 GRANT SELECT, INSERT, UPDATE ON public.platform_notices TO certify_worker;
+GRANT EXECUTE ON FUNCTION public.prune_delivery_metadata() TO certify_worker;

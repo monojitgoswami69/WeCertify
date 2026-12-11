@@ -63,7 +63,8 @@ export default function PrivacyPolicyPage() {
           <section className="space-y-3">
             <h2 className="section-title text-stone-900">4. Sending certificates through Gmail</h2>
             <p>Connecting Gmail is optional. If you connect it, we check that the Gmail address matches the Google address you used to sign in. We store the access and refresh tokens from Google in encrypted form so WeCertify can send emails from that account when you ask it to.</p>
-            <p>When you start a send, we give Gmail the recipient’s address, your message, and the certificate attachment for delivery. The email comes from your Gmail address.</p>
+            <p>When you start a send, Gmail receives the recipient’s address, your message and the certificate attachment. For background delivery our worker renders the file from the issued record. Its access token stays in memory; its encrypted refresh grant expires after seven days and is cleared on completion or cancellation.</p>
+            <p>Mailtrap processes notices to the organizer, including a completion report containing each recipient’s name, address and delivery status. We clear the queued report body when Mailtrap accepts the notice. Certificate attachments are sent only through Gmail.</p>
             <p>
               WeCertify requests only the Gmail send permission (<code className="font-mono text-xs [overflow-wrap:anywhere]">https://www.googleapis.com/auth/gmail.send</code>). This permission lets WeCertify send a message without granting access to your inbox, drafts, or sent mail.
             </p>
@@ -74,7 +75,7 @@ export default function PrivacyPolicyPage() {
 
           <section className="space-y-3">
             <h2 className="section-title text-stone-900">5. Disconnecting Gmail or deleting your data</h2>
-            <p>Choose <strong>Disconnect Gmail</strong> in Studio to remove the tokens we store and ask Google to revoke WeCertify’s access. You can also revoke access directly in your <a href="https://myaccount.google.com/permissions" className="text-primary-800 underline underline-offset-2">Google Account permissions</a>. Messages you’ve already sent and certificates you’ve already issued stay in place when you disconnect Gmail.</p>
+            <p><strong>Disconnect Gmail</strong> removes the browser sending connection and asks Google to revoke it. Background batches have separate grants: cancel a batch from its event to stop remaining sends and erase its grant. You can revoke Google access directly in <a href="https://myaccount.google.com/permissions" className="text-primary-800 underline underline-offset-2">Google Account permissions</a>. Previously sent messages and issued certificates stay in place.</p>
             <p>We keep your account information while you have an account and retain issued certificate records so their links can still be verified. To request deletion of account information, saved workspace data, or data from Google, email the address below.</p>
           </section>
 

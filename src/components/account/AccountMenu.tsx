@@ -1,4 +1,5 @@
 'use client';
+import { dialogFocus } from '../ui/dialog-focus';
 
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
@@ -121,15 +122,16 @@ export function AccountMenu({ compact = false }: { compact?: boolean }) {
           <button
             type="button"
             role="menuitem"
-            onClick={() => {
-              logout();
-              router.push('/login');
+            onClick={async () => {
+              try { await logout(); router.push('/login'); }
+              catch { setError('Sign-out was not confirmed. Check your connection and try again.'); }
             }}
             className="w-full text-left px-3 py-2 text-sm text-red-700 hover:bg-red-50 flex items-center gap-2 border-t border-stone-200 cursor-pointer"
           >
             <LogOut className="w-4 h-4" />
             Log out
           </button>
+          {error && <p role="alert" className="px-3 py-2 text-sm text-red-700">{error}</p>}
         </div>
       )}
 
@@ -140,6 +142,8 @@ export function AccountMenu({ compact = false }: { compact?: boolean }) {
         >
           <div
             role="dialog"
+            ref={dialogFocus}
+            onKeyDown={event => { if (event.key === 'Escape' && !saving) setEditing(false); }}
             aria-modal="true"
             aria-labelledby="profile-title"
             className="w-full max-w-md bg-[#FBFAF5] border border-stone-300 p-6"

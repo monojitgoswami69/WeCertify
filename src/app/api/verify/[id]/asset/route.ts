@@ -3,7 +3,10 @@ import { NextResponse } from 'next/server';
 import { and, eq, sql } from 'drizzle-orm';
 import { db } from '../../../../../lib/db';
 import { certificates, events } from '../../../../../db/schema';
-import { isAllowedR2TemplateUrl } from '../../../../../lib/r2-storage';
+import { browserArtworkUrl, isAllowedR2TemplateUrl } from '../../../../../lib/r2-storage';
+import { publicLayout } from '../../../../../lib/event-design-validation';
+import { issuedLayout } from '../../../../../lib/font-face';
+import { getDesignFields } from '../../../../../lib/render-fields';
 import type { IssuedEventDesign } from '../../../../../lib/event-design';
 import {
   getCachedLockedDesign,
@@ -62,6 +65,7 @@ export async function GET(
       .select({
         id: certificates.id,
         recipientName: certificates.recipientName,
+        hidden: certificates.publicNameHidden,
         status: certificates.status,
         fields: certificates.renderFields,
         eventId: certificates.eventId,
@@ -73,7 +77,7 @@ export async function GET(
       .where(eq(certificates.tokenHash, hashToken(normalizedId)))
       .limit(1);
 
-    if (!cert || cert.status !== 'issued' || cert.fields === null || !cert.eventId || !cert.hasEventDesign) {
+    if (!cert || cert.hidden || cert.status !== 'issued' || cert.fields === null || !cert.eventId || !cert.hasEventDesign) {
       return NextResponse.json({ status: 'not_found' }, { status: 404, headers: { 'Cache-Control': 'no-store' } });
     }
 
@@ -101,7 +105,9 @@ export async function GET(
     }
 
     const includeFull = new URL(request.url).searchParams.get('full') === '1';
-    const { imageData, previewImageData, previewWidth, previewHeight, width, height, layoutConfig } = design;
+    const { imageData, previewImageData, previewWidth, previewHeight, width, height } = design;
+    const layoutConfig = publicLayout(issuedLayout(design));
+    if (!layoutConfig) return NextResponse.json({ detail: 'This saved design cannot be rendered publicly.' }, { status: 422, headers: { 'Cache-Control': 'no-store' } });
     const usePreview = !includeFull && Boolean(previewImageData);
     const selectedDataUrl = usePreview ? previewImageData! : imageData;
     const kind = usePreview ? 'preview' : 'full';
@@ -109,9 +115,8 @@ export async function GET(
     if (remote && !isAllowedR2TemplateUrl(selectedDataUrl, kind)) {
       return NextResponse.json({ status: 'not_found' }, { status: 404, headers: { 'Cache-Control': 'no-store' } });
     }
-    const imageUrl = remote
-      ? selectedDataUrl
-      : buildSignedTemplateAssetUrl(cert.eventId, kind, templateImageDigestHex(selectedDataUrl));
+    const assetPath = buildSignedTemplateAssetUrl(cert.eventId, kind, templateImageDigestHex(selectedDataUrl));
+    const imageUrl = remote ? browserArtworkUrl(selectedDataUrl, assetPath) : assetPath;
 
     return NextResponse.json(
       {
@@ -127,7 +132,7 @@ export async function GET(
             : { isPreview: false }),
         },
         layoutConfig,
-        fields: cert.fields,
+        fields: Object.fromEntries(getDesignFields(layoutConfig).map(key => [key, Object.hasOwn(cert.fields!, key) ? cert.fields![key] : ''])),
         verificationOrigin: design.verificationOrigin ?? legacyVerificationOrigin(request),
       },
       { headers: { 'Cache-Control': 'no-store' } }

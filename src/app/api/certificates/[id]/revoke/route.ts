@@ -1,4 +1,5 @@
 import { log, requestIdOf } from '../../../../../lib/logger';
+import { readObjectBody } from '../../../../../lib/request-body';
 import { NextResponse } from 'next/server';
 import { mutationAllowed, forbiddenCsrfResponse } from '../../../../../lib/server-auth';
 import { and, eq, ne, or } from 'drizzle-orm';
@@ -28,13 +29,10 @@ export async function POST(
     return NextResponse.json({ detail: 'Invalid certificate id' }, { status: 400 });
   }
 
-  let reinstated = false;
-  try {
-    const body = await request.json().catch(() => ({}));
-    reinstated = Boolean(body?.reinstate);
-  } catch {
-    // no body -> revoke
-  }
+  const input = await readObjectBody(request, 1024, true);
+  if (input.denial) return input.denial;
+  if (input.body.reinstate !== undefined && typeof input.body.reinstate !== 'boolean') return NextResponse.json({ detail: 'reinstate must be a boolean.' }, { status: 400 });
+  const reinstated = input.body.reinstate === true;
 
   try {
     const [cert] = await db

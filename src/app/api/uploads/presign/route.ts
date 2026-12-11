@@ -7,7 +7,7 @@ import { canClaimMail, getMailTarget } from '../../../../lib/mail-delivery';
 import { singleRecipientEmail } from '../../../../lib/mail-preferences';
 import { isValidCertificateId } from '../../../../lib/verification';
 import { log, requestIdOf } from '../../../../lib/logger';
-import { checkRateLimit } from '../../../../lib/rate-limit';
+import { checkFleetRateLimit } from '../../../../lib/rate-limit';
 import {
   createPresignedMailStagingUpload,
   createPresignedTemplateUpload,
@@ -56,7 +56,8 @@ export async function POST(request: Request) {
 
   const rateKey = kind === 'mail-staging' ? `uploads:presign-mail:${user.userId}` : `uploads:presign:${user.userId}`;
   const limit = kind === 'mail-staging' ? PRESIGN_MAIL_LIMIT : PRESIGN_TEMPLATE_LIMIT;
-  const rate = checkRateLimit(rateKey, limit, 60_000);
+  const rate = await checkFleetRateLimit(rateKey, limit, 60_000);
+  if (rate.unavailable) return NextResponse.json({detail:'Upload authorization is temporarily unavailable.'},{status:503});
   if (!rate.allowed) {
     return NextResponse.json(
       { detail: 'Too many upload requests. Please wait a moment.' },
