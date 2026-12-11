@@ -39,7 +39,7 @@ export async function scheduleForQueuedBatch(batchId: string): Promise<(BatchSch
   const row = result.rows[0] as {
     certificates: number;
     email: string;
-    running: boolean;
+    running: boolean | string;
     queued_ahead: number;
     ahead_certificates: number;
     running_certificates: number;

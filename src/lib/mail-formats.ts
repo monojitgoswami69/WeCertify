@@ -17,7 +17,7 @@ export function chooseMailAttachments(
   return 'none';
 }
 
-export function attachmentOptionAllows(option: MailAttachmentOption, formats: { attachPdf: boolean; attachPng: boolean }) {
+export function attachmentOptionAllows(option: MailAttachmentOption, formats: { attachPdf: boolean; attachPng?: boolean }) {
   if (option === 'none') return false;
   if (formats.attachPdf && formats.attachPng) return option === 'both';
   if (formats.attachPdf) return option === 'both' || option === 'either' || option === 'pdf-only';
