@@ -1,6 +1,6 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 
-export type HandoffSecretKind = 'verifier' | 'code';
+export type HandoffSecretKind = 'verifier' | 'code' | 'refresh';
 
 export interface HandoffContext {
   handoffId: string;

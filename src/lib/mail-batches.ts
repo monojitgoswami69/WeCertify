@@ -21,7 +21,9 @@ import { scheduleForQueuedBatch } from './batch-queue-notice';
 import { mailFormatCheckConfigured, requestMailFormat } from './worker-size';
 import { canClaimMail } from './mail-delivery';
 import { isValidCertificateId } from './verification';
+import { exchangeOfflineAuthorization, gmailTokenEndpoints, GMAIL_REFRESH_TTL_MS } from './gmail-offline';
 import {
+  decryptHandoffSecret,
   encryptHandoffSecret,
   generatePkcePair,
   isValidHandoffKey,
@@ -437,7 +439,7 @@ export async function startBatchOAuthAuthorization(params: {
   authUrl.searchParams.set('redirect_uri', redirectUri);
   authUrl.searchParams.set('response_type', 'code');
   authUrl.searchParams.set('scope', 'openid email https://www.googleapis.com/auth/gmail.send');
-  authUrl.searchParams.set('access_type', 'online');
+  authUrl.searchParams.set('access_type', 'offline');
   authUrl.searchParams.set('include_granted_scopes', 'false');
   authUrl.searchParams.set('prompt', 'consent select_account');
   authUrl.searchParams.set('login_hint', params.user.email);
@@ -524,12 +526,77 @@ export async function completeBatchOAuthCallback(params: {
     throw new MailBatchError('OAuth authorization expired or the batch is no longer waiting for authorization.', 409);
   }
 
+  const [sender] = await db.select({ senderEmail: mailBatches.senderEmail }).from(mailBatches).where(eq(mailBatches.id, updatedBatch.id)).limit(1);
+  let codeVerifier = '';
+  try {
+    codeVerifier = decryptHandoffSecret(
+      handoff.encryptedVerifier,
+      { handoffId: handoff.id, userId: params.user.userId, batchId: handoff.batchId, kind: 'verifier' },
+      env.WECERTIFY_WORKER_API_KEY
+    );
+  } catch {
+    codeVerifier = '';
+  }
+  const exchanged = codeVerifier && sender?.senderEmail
+    ? await exchangeOfflineAuthorization({
+      ...gmailTokenEndpoints(),
+      code: params.code,
+      codeVerifier,
+      redirectUri: handoff.redirectUri,
+      expectedEmail: sender.senderEmail,
+    })
+    : { ok: false as const, message: 'Could not read the Gmail authorization. Re-authorize to resume.' };
+  codeVerifier = '';
+  if (!exchanged.ok) {
+    await db.update(mailBatches).set({
+      status: 'paused_auth',
+      statusReason: exchanged.message,
+      updatedAt: new Date(),
+    }).where(eq(mailBatches.id, updatedBatch.id));
+    await db.update(mailBatchOauthHandoffs).set({
+      encryptedCode: null,
+      encryptedVerifier: null,
+    }).where(eq(mailBatchOauthHandoffs.id, handoff.id));
+    throw new MailBatchError(exchanged.message, 409);
+  }
+  const encryptedRefreshToken = encryptHandoffSecret(
+    exchanged.refreshToken,
+    { handoffId: handoff.id, userId: params.user.userId, batchId: handoff.batchId, kind: 'refresh' },
+    env.WECERTIFY_WORKER_API_KEY
+  );
+  await db.update(mailBatchOauthHandoffs).set({
+    encryptedRefreshToken,
+    encryptedCode: null,
+    encryptedVerifier: null,
+    expiresAt: new Date(Date.now() + GMAIL_REFRESH_TTL_MS),
+  }).where(eq(mailBatchOauthHandoffs.id, handoff.id));
+
   const queued = await scheduleForQueuedBatch(updatedBatch.id).catch(() => null);
   if (queued) {
-    await sendBatchQueuedNotice(queued.email, queued, queued.certificates);
+    const origin = handoff.redirectUri.replace(/\/api\/mail-batches\/oauth\/callback$/, '');
+    await sendBatchQueuedNotice(queued.email, queued, queued.certificates, updatedBatch.id, origin);
   }
 
   return { batchId: updatedBatch.id, eventId: updatedBatch.eventId };
+}
+
+export async function listActiveMailQueues(userId: string) {
+  return db
+    .select({
+      id: mailBatches.id,
+      eventId: mailBatches.eventId,
+      eventName: events.name,
+      status: mailBatches.status,
+      statusReason: mailBatches.statusReason,
+      totalItems: mailBatches.totalItems,
+    })
+    .from(mailBatches)
+    .innerJoin(events, eq(events.id, mailBatches.eventId))
+    .where(and(
+      eq(mailBatches.userId, userId),
+      inArray(mailBatches.status, ['awaiting_auth', 'queued', 'running', 'paused_auth', 'paused_rate_limit', 'cancelling'])
+    ))
+    .orderBy(desc(mailBatches.updatedAt));
 }
 
 export async function getEventBatchStatus(userId: string, eventId: string) {
@@ -585,7 +652,7 @@ export async function cancelOwnedMailBatch(userId: string, batchId: string): Pro
     db.update(mailBatchItems).set({ status: 'cancelled', completedAt: now, updatedAt: now })
       .where(and(eq(mailBatchItems.batchId, batchId), eq(mailBatchItems.status, 'queued'),
         inArray(mailBatchItems.batchId, ownedActive))),
-    db.update(mailBatchOauthHandoffs).set({ encryptedCode: null, encryptedVerifier: null, claimedAt: now })
+    db.update(mailBatchOauthHandoffs).set({ encryptedCode: null, encryptedVerifier: null, encryptedRefreshToken: null, claimedAt: now })
       .where(and(eq(mailBatchOauthHandoffs.batchId, batchId), isNull(mailBatchOauthHandoffs.claimedAt),
         inArray(mailBatchOauthHandoffs.batchId, ownedActive))),
     db.select().from(mailBatches).where(owner).limit(1),

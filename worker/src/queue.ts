@@ -16,6 +16,8 @@ import type { IssuedEventDesign } from '../../src/lib/event-design.js';
 import { claimMail, finishMail } from '../../src/lib/mail-delivery.js';
 import { reserveMailSlot } from '../../src/lib/mail-quota.js';
 import { decryptHandoffSecret } from '../../src/lib/worker-handoff.js';
+import { sendBatchCompletedNotice, sendQueuedGrantExpiredNotice, type NoticeStore } from '../../src/lib/platform-notice-queue.js';
+import { noticeStoreFromPool } from './notice-store.js';
 import type { WorkerDb } from './db.js';
 import type { WorkerLogger } from './logger.js';
 
@@ -24,9 +26,7 @@ export interface ClaimedBatchJob {
   leaseToken: string;
   design: IssuedEventDesign;
   oauth: {
-    code: string;
-    codeVerifier: string;
-    redirectUri: string;
+    refreshToken: string;
   };
 }
 
@@ -53,9 +53,9 @@ export async function recoverAbandonedWork(
   // Keep handoff cleanup outside recovery's batch-first lock order.
   await pool.query(`
     UPDATE mail_batch_oauth_handoffs
-    SET encrypted_code = NULL, encrypted_verifier = NULL
+    SET encrypted_code = NULL, encrypted_verifier = NULL, encrypted_refresh_token = NULL
     WHERE expires_at < now()
-      AND (encrypted_code IS NOT NULL OR encrypted_verifier IS NOT NULL)
+      AND (encrypted_code IS NOT NULL OR encrypted_verifier IS NOT NULL OR encrypted_refresh_token IS NOT NULL)
   `);
   const client = await pool.connect();
   let recoveredCount = 0;
@@ -190,9 +190,7 @@ export async function claimNextQueuedBatch(params: {
   let claimedBatchId: string;
   let handoffRow: {
     id: string;
-    encrypted_code: string | null;
-    encrypted_verifier: string | null;
-    redirect_uri: string;
+    encrypted_refresh_token: string | null;
   } | null = null;
 
   try {
@@ -227,51 +225,42 @@ export async function claimNextQueuedBatch(params: {
     const batchId = candidate.rows[0].id;
     claimedBatchId = batchId;
 
-    // Atomically read pre-wipe ciphertexts and null both columns in one transaction.
     const handoffRes = await client.query<{
       id: string;
-      encrypted_code: string | null;
-      encrypted_verifier: string | null;
-      redirect_uri: string;
+      encrypted_refresh_token: string | null;
     }>(`
-      WITH selected AS (
-        SELECT id, encrypted_code, encrypted_verifier, redirect_uri
-        FROM mail_batch_oauth_handoffs
-        WHERE batch_id = $1
-          AND callback_received_at IS NOT NULL
-          AND claimed_at IS NULL
-          AND expires_at > now()
-          AND encrypted_code IS NOT NULL
-          AND encrypted_verifier IS NOT NULL
-        ORDER BY created_at DESC
-        FOR UPDATE SKIP LOCKED
-        LIMIT 1
-      ),
-      wiped AS (
-        UPDATE mail_batch_oauth_handoffs h
-        SET claimed_at = now(),
-            encrypted_code = NULL,
-            encrypted_verifier = NULL
-        FROM selected s
-        WHERE h.id = s.id
-      )
-      SELECT id, encrypted_code, encrypted_verifier, redirect_uri
-      FROM selected
+      SELECT id, encrypted_refresh_token
+      FROM mail_batch_oauth_handoffs
+      WHERE batch_id = $1
+        AND callback_received_at IS NOT NULL
+        AND expires_at > now()
+        AND encrypted_refresh_token IS NOT NULL
+      ORDER BY created_at DESC
+      FOR UPDATE SKIP LOCKED
+      LIMIT 1
     `, [batchId]);
 
     if (handoffRes.rows.length === 0) {
+      const sender = await client.query<{ sender_email: string }>(
+        `SELECT sender_email FROM mail_batches WHERE id = $1`,
+        [batchId]
+      );
       await client.query(`
         UPDATE mail_batches
         SET status = 'paused_auth',
             lease_owner = NULL,
             lease_token = NULL,
             lease_expires_at = NULL,
-            status_reason = 'Authorization code expired before worker claimed it. Re-authorize to resume.',
+            status_reason = 'Gmail authorization expired before the worker started this batch. Re-authorize to resume.',
             updated_at = now()
         WHERE id = $1
       `, [batchId]);
       await client.query('COMMIT');
       logger.warn('Queued batch missing usable OAuth handoff; paused for re-auth', { batchId });
+      const email = sender.rows[0]?.sender_email;
+      if (email) {
+        await sendQueuedGrantExpiredNotice(email, batchId, noticeStoreFromPool(pool), process.env.NEXT_PUBLIC_APP_URL).catch(() => {});
+      }
       return null;
     }
 
@@ -301,25 +290,19 @@ export async function claimNextQueuedBatch(params: {
 
   const [claimedBatch] = await db.select().from(mailBatches)
     .where(and(eq(mailBatches.id, claimedBatchId), eq(mailBatches.leaseToken, leaseToken))).limit(1);
-  if (!claimedBatch || !handoffRow?.encrypted_code || !handoffRow.encrypted_verifier) {
+  if (!claimedBatch || !handoffRow?.encrypted_refresh_token) {
     return null;
   }
 
-  let code: string;
-  let codeVerifier: string;
+  let refreshToken = '';
   try {
-    code = decryptHandoffSecret(
-      handoffRow.encrypted_code,
-      { handoffId: handoffRow.id, userId: claimedBatch.userId, batchId: claimedBatch.id, kind: 'code' },
-      handoffKey
-    );
-    codeVerifier = decryptHandoffSecret(
-      handoffRow.encrypted_verifier,
-      { handoffId: handoffRow.id, userId: claimedBatch.userId, batchId: claimedBatch.id, kind: 'verifier' },
+    refreshToken = decryptHandoffSecret(
+      handoffRow.encrypted_refresh_token,
+      { handoffId: handoffRow.id, userId: claimedBatch.userId, batchId: claimedBatch.id, kind: 'refresh' },
       handoffKey
     );
   } catch {
-    await finalizeBatchOutcome(db, claimedBatch.id, leaseToken, { pauseReason: 'Could not decrypt Gmail handoff credentials. Re-authorize to resume.' });
+    await finalizeBatchOutcome(db, claimedBatch.id, leaseToken, { pauseReason: 'Could not decrypt the Gmail refresh grant. Re-authorize to resume.' });
     return null;
   }
 
@@ -338,11 +321,7 @@ export async function claimNextQueuedBatch(params: {
     batch: claimedBatch,
     leaseToken,
     design: event.issuedDesign,
-    oauth: {
-      code,
-      codeVerifier,
-      redirectUri: handoffRow.redirect_uri,
-    },
+    oauth: { refreshToken },
   };
 }
 
@@ -666,8 +645,21 @@ export async function finalizeBatchOutcome(
   db: WorkerDb,
   batchId: string,
   leaseToken: string,
-  options: BatchStopOptions = {}
+  options: BatchStopOptions = {},
+  store?: NoticeStore
 ): Promise<void> {
+  const finished = { clearRefresh: false };
+  const completed: {
+    value: {
+      to: string;
+      statusReason: string;
+      accepted: number;
+      failed: number;
+      unknown: number;
+      skipped: number;
+      lines: string[];
+    } | null;
+  } = { value: null };
   await db.transaction(async (tx) => {
     const [batch] = await tx.select({ status: mailBatches.status }).from(mailBatches)
       .where(and(eq(mailBatches.id, batchId), eq(mailBatches.leaseToken, leaseToken),
@@ -729,7 +721,55 @@ export async function finalizeBatchOutcome(
       statusReason,
       updatedAt: sql`now()`,
     }).where(eq(mailBatches.id, batchId));
+
+    if (status === 'completed' || status === 'failed' || status === 'cancelled') finished.clearRefresh = true;
+    if (status === 'completed' && statusReason) {
+      const [meta] = await tx.select({ senderEmail: mailBatches.senderEmail }).from(mailBatches).where(eq(mailBatches.id, batchId));
+      const items = await tx.select({
+        name: certificates.recipientName,
+        email: certificates.recipientEmail,
+        status: mailBatchItems.status,
+        detail: mailBatchItems.errorDetail,
+      }).from(mailBatchItems)
+        .innerJoin(certificates, eq(certificates.id, mailBatchItems.certificateId))
+        .where(eq(mailBatchItems.batchId, batchId));
+      if (meta?.senderEmail) {
+        completed.value = {
+          to: meta.senderEmail,
+          statusReason,
+          accepted,
+          failed,
+          unknown,
+          skipped,
+          lines: [
+            `Batch ${batchId}`,
+            statusReason,
+            '',
+            ...items.map((item) => `${item.name ?? ''} <${item.email ?? ''}> ${item.status}${item.detail ? ` — ${item.detail}` : ''}`),
+          ],
+        };
+      }
+    }
   });
+  if (finished.clearRefresh) {
+    await db.update(mailBatchOauthHandoffs).set({
+      encryptedRefreshToken: null,
+      encryptedCode: null,
+      encryptedVerifier: null,
+    }).where(eq(mailBatchOauthHandoffs.batchId, batchId));
+  }
+  if (completed.value) {
+    await sendBatchCompletedNotice({
+      to: completed.value.to,
+      batchId,
+      accepted: completed.value.accepted,
+      failed: completed.value.failed,
+      unknown: completed.value.unknown,
+      skipped: completed.value.skipped,
+      statusReason: completed.value.statusReason,
+      lines: completed.value.lines,
+    }, store).catch(() => {});
+  }
 }
 
 export async function earliestQueuedRetryDelayMs(db: WorkerDb, batchId: string): Promise<number | null> {

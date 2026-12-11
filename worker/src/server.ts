@@ -3,6 +3,7 @@ import http from 'node:http';
 import type pg from 'pg';
 import type { WorkerLogger } from './logger.js';
 import { measureEventMailFormat } from './measure-mail.js';
+import { attachTrackFeed } from './track-feed.js';
 
 function authorized(header: string | undefined, key: string): boolean {
   const token = header?.startsWith('Bearer ') ? header.slice('Bearer '.length) : '';
@@ -80,6 +81,7 @@ export function startWorkerServer(params: {
       }
     });
   });
+  attachTrackFeed(server, params.pool);
   server.listen(params.port, '0.0.0.0');
   return server;
 }

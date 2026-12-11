@@ -31,6 +31,7 @@ import { useAppStore } from '../../store/useAppStore';
 import { useHistoryStore } from '../../store/useHistoryStore';
 import { downloadBlob, sanitizeFilename, csvCell } from '../../lib/utils';
 import { WeCertifyHeader } from '../../components/account/WeCertifyHeader';
+import { MailQueueBanner } from '../../components/account/MailQueueBanner';
 import { IssuerWorkspace } from '../../components/account/IssuerWorkspace';
 import { apiFetch, fetchEventDesign } from '../../lib/api-client';
 import { emailIssuedCertificate, renderIssuedPdf } from '../../lib/issued-certificate';
@@ -461,6 +462,7 @@ function DashboardContent() {
           </button>
 
       </WeCertifyHeader>
+      <MailQueueBanner />
 
       {/* ------------------------------------------------------------- */}
       {/* Main Scrollable Container (Scrollbar strictly below header)    */}

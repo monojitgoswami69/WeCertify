@@ -1,6 +1,6 @@
 <!-- BEGIN:nextjs-agent-rules -->
 
-# This is NOT the Next.js you know
+## This is NOT the Next.js you know
 
 This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
 
@@ -103,7 +103,7 @@ Browser delivery is `POST /api/send-email-v2`. The browser renders the files and
 
 Background delivery is off until `ENABLE_BACKGROUND_MAIL_WORKER=true` and `WECERTIFY_WORKER_API_KEY` is a valid 64-hex key, with Google client credentials and `DATABASE_URL` set. The app creates `mail_batches` and `mail_batch_items`. One batch per event can be active. The worker claims the batch, renders from the locked design, and uploads through Gmail. Nodemailer only builds the MIME stream. The Gmail API sends it. The access token stays in worker memory and is never written to Postgres.
 
-The issuer's Google consent uses a short-lived PKCE handoff. The app encrypts the one-time code and the verifier with `WECERTIFY_WORKER_API_KEY` before they touch `mail_batch_oauth_handoffs`. The ciphertext is bound to that handoff, user, and batch. The worker decrypts it, exchanges the code, and clears the ciphertext. A copied row will not decrypt for someone else. The user's login cookie never reaches the worker, so that shared key is the API key between the two processes and the encryption key for the handoff. Both sides must have the same value.
+The issuer's Google consent uses a PKCE handoff with offline access. The app exchanges the authorization code immediately, because that code expires in 10 minutes, and stores the refresh token encrypted with `WECERTIFY_WORKER_API_KEY`. The ciphertext is bound to that handoff, user, and batch. The stored grant lasts 7 days, which covers a batch waiting behind other batches. When the worker starts the batch, and again if the one-hour access token expires while it is still sending, it uses the refresh token to mint a new access token. The access token stays in worker memory. The refresh token is cleared when the batch finishes, fails, or is cancelled. If the worker finds that grant unusable while a batch is still queued, it pauses that batch and sends one notice with a link to `/dashboard?reauth={batchId}`. A grant that expires with nothing queued does not send mail. The dashboard and Canvas Studio show a banner under the header: no active queues, queues that are running, or a queued batch that needs Gmail authorization again. Re-authorization uses the same Google consent as the email panel. A copied row will not decrypt for someone else. The user's login cookie never reaches the worker, so that shared key is the API key between the two processes and the encryption key for the handoff. Both sides must have the same value. A Google Cloud app still in Testing makes Google expire the refresh token after 7 days as well. After the app is published, Google keeps it until the issuer revokes it, it is unused for six months, or the issuer changes their Google password.
 
 One batch renders at a time. A Postgres advisory lock enforces that, because two max-size templates in one 512 MB process were OOM-killed. Draws inside a batch are also serialized. `WORKER_SEND_CONCURRENCY` is how many Gmail uploads overlap. The default is 1. The schema allows 1 through 5. Four slots were the measured safe ceiling in a 512 MB process. The ceiling is 5 because that is the highest concurrency that was asked for and checked. Do not raise it further without measuring Linux RSS on a representative template, on the host that will run it.
 
@@ -125,13 +125,15 @@ If the worker restarts or the Gmail token expires with mail still queued, the ba
 
 ## Platform notices
 
-Access granted, issuance on or off, access removed, batch queued, and batch started are rows in `platform_notices`.
+Access granted, issuance on or off, access removed, batch queued, batch started, and batch completed are rows in `platform_notices`.
+
+Access granted and issuance enabled include the sign-in URL. Queued and started notices include the estimated start, the estimated completion, and a link to `/track/{batchId}`. That page opens a WebSocket on the worker at `/track/{batchId}` and shows the same counts as the certificate console. `connect-src` includes `WORKER_URL` and its `ws:` or `wss:` form, because the browser would otherwise refuse the socket. The worker pushes a snapshot once a second until the batch is completed, failed, or cancelled. The completion notice includes that summary and attaches `batch-report.txt` with one line per recipient. The report marker in the queued body is `---REPORT---` and is not shown as mail text.
 
 The app is only the producer. `enqueuePlatformNotice` inserts the row and returns. It does not call Mailtrap. The worker is the only consumer. Every 5 seconds `deliverPoolNotices` claims due rows with `FOR UPDATE SKIP LOCKED` and sends them. Failures retry at 15s, 1m, 5m, 15m, 1h, then every 6h, with jitter.
 
 This is a Postgres queue, not a separate broker. The same database already holds the certificate and the batch, and a broker would be another secret and another outbox. Polling every few seconds is enough for these emails.
 
-Mailtrap settings belong on the worker only: `MAILTRAP_API_TOKEN`, `MAILTRAP_FROM_EMAIL` (`noreply@wecertify.tech`), `MAILTRAP_FROM_NAME`. Add `MAILTRAP_SANDBOX=true` and `MAILTRAP_INBOX_ID` only for the sandbox API. Sandbox does not deliver to real inboxes. A verified `wecertify.tech` domain uses `https://send.api.mailtrap.io/api/send` with sandbox left unset. Do not put Mailtrap variables on the Next.js app.
+Mailtrap settings belong on the worker only: `MAILTRAP_API_TOKEN`, `MAILTRAP_FROM_EMAIL` (`noreply@wecertify.tech`), `MAILTRAP_FROM_NAME`, `MAILTRAP_SANDBOX`, and `MAILTRAP_INBOX_ID`. `MAILTRAP_SANDBOX=true` posts to `https://sandbox.api.mailtrap.io/api/send/{MAILTRAP_INBOX_ID}` and Mailtrap keeps the message in that sandbox. The inbox id is the number in the sandbox URL. With the flag unset, the worker uses `https://send.api.mailtrap.io/api/send` and the message is delivered. Do not put Mailtrap variables on the Next.js app.
 
 ## Data
 

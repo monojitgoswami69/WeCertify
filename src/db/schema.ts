@@ -321,8 +321,9 @@ export const mailBatchItems = pgTable(
 );
 
 /**
- * Ephemeral single-use OAuth PKCE handoff bound to one (user, batch) pair.
- * Ciphertext fields are nulled atomically as soon as the worker claims the code.
+ * OAuth handoff bound to one (user, batch) pair.
+ * The authorization code is exchanged immediately and replaced with an encrypted refresh token.
+ * That token stays until the batch finishes or the 7-day grant expires.
  */
 export const mailBatchOauthHandoffs = pgTable(
   'mail_batch_oauth_handoffs',
@@ -337,6 +338,7 @@ export const mailBatchOauthHandoffs = pgTable(
     stateHash: text('state_hash').notNull(),
     encryptedVerifier: text('encrypted_verifier'),
     encryptedCode: text('encrypted_code'),
+    encryptedRefreshToken: text('encrypted_refresh_token'),
     redirectUri: text('redirect_uri').notNull(),
     callbackReceivedAt: timestamp('callback_received_at', { withTimezone: true }),
     claimedAt: timestamp('claimed_at', { withTimezone: true }),

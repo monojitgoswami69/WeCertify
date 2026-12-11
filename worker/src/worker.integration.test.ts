@@ -226,7 +226,6 @@ describe.skipIf(!hasDb)('worker end-to-end reliability, OAuth handoff, isolation
             access_token: 'sim-access-token-' + crypto.randomBytes(4).toString('hex'),
             expires_in: simOAuthBehavior.expiresIn ?? 3600,
             scope: simOAuthBehavior.scope ?? 'openid email https://www.googleapis.com/auth/gmail.send',
-            // Intentionally return a refresh_token to verify the worker discards it cleanly!
             refresh_token: '1//should-never-be-stored',
           }));
           return;
@@ -254,6 +253,8 @@ describe.skipIf(!hasDb)('worker end-to-end reliability, OAuth handoff, isolation
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     const addr = server.address() as { port: number };
     simBaseUrl = `http://127.0.0.1:${addr.port}`;
+    process.env.WORKER_OAUTH_TOKEN_URL = `${simBaseUrl}/oauth/token`;
+    process.env.WORKER_OAUTH_USERINFO_URL = `${simBaseUrl}/oauth/userinfo`;
   });
 
   afterAll(async () => {
@@ -364,7 +365,7 @@ describe.skipIf(!hasDb)('worker end-to-end reliability, OAuth handoff, isolation
       .where(eq(mailBatchOauthHandoffs.batchId, batch.id));
     expect(handoffRows[0].encryptedCode).toBeNull();
     expect(handoffRows[0].encryptedVerifier).toBeNull();
-    expect(handoffRows[0].claimedAt).not.toBeNull();
+    expect(handoffRows[0].encryptedRefreshToken).toBeNull();
 
     // Logs must never contain access tokens, refresh tokens, auth codes, or emails
     const allLogs = logLines.join('\n');
@@ -379,24 +380,16 @@ describe.skipIf(!hasDb)('worker end-to-end reliability, OAuth handoff, isolation
     const { eventId, certIds } = await seedEventWithCerts(userA, [{ name: 'Wrong Auth Recip', email: 'r1@example.test' }]);
     const { batch } = await enqueueMailBatch({ user: userA, eventId, certificateIds: certIds });
     createdBatchIds.push(batch.id);
-    await authorizeBatchInDb(userA, batch.id);
-
     simOAuthBehavior = { userinfoEmail: 'someone.else@example.test' };
     gmailCallCount = 0;
-
-    const logger = createWorkerLogger('worker-mismatch', () => {});
-    await processSingleQueuedBatch({
-      ...worker,
-      env: workerEnvFor('worker-mismatch'),
-      logger,
-      shutdownSignal: new AbortController().signal,
-    });
+    await expect(authorizeBatchInDb(userA, batch.id)).rejects.toThrow(issuerAEmail);
 
     expect(gmailCallCount).toBe(0);
     const summary = await getOwnedBatchSummary(issuerAId, batch.id);
     expect(summary?.status).toBe('paused_auth');
     expect(summary?.statusReason).toContain(issuerAEmail);
     expect(summary?.counts.queued).toBe(1);
+    simOAuthBehavior = {};
     // Cancel cleanup so active unique constraint clears
     await cancelOwnedMailBatch(issuerAId, batch.id);
   });

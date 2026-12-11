@@ -23,6 +23,7 @@ import { ResizeHandle } from '../../components/ui/ResizeHandle';
 import { useAppStore } from '../../store/useAppStore';
 import { useHistoryStore } from '../../store/useHistoryStore';
 import { IssuerWorkspace } from '../../components/account/IssuerWorkspace';
+import { MailQueueBanner } from '../../components/account/MailQueueBanner';
 import { decodeArtworkBlob, loadWorkspace } from '../../lib/workspace-loader';
 import { hashTemplateFile } from '../../lib/template-autosave';
 import {
@@ -370,7 +371,9 @@ function WorkspaceContent() {
   }
 
   return (
-    <div className="animate-fade-in h-screen h-dvh flex bg-slate-50 overflow-hidden">
+    <div className="animate-fade-in h-screen h-dvh flex flex-col bg-slate-50 overflow-hidden">
+      <MailQueueBanner />
+      <div className="flex min-h-0 flex-1">
       <aside
         style={{ width: `min(${sidebarWidth}px, 100vw)` }}
         className="relative bg-white border-r border-slate-500/80 flex-shrink-0 flex flex-col h-full w-full md:w-auto max-w-full md:max-w-[75vw]"
@@ -622,6 +625,7 @@ function WorkspaceContent() {
           </div>
         </div>
       )}
+      </div>
     </div>
   );
 }

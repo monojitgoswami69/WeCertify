@@ -38,9 +38,9 @@ GRANT UPDATE (status, attempt_count, resend_version, next_attempt_at, locked_by,
   ON public.mail_batch_items TO certify_worker;
 
 -- Worker atomically consumes single-use OAuth PKCE handoffs and clears ciphertexts.
-GRANT SELECT (id, batch_id, user_id, redirect_uri, callback_received_at, claimed_at, expires_at, created_at, encrypted_code, encrypted_verifier)
+GRANT SELECT (id, batch_id, user_id, redirect_uri, callback_received_at, claimed_at, expires_at, created_at, encrypted_code, encrypted_verifier, encrypted_refresh_token)
   ON public.mail_batch_oauth_handoffs TO certify_worker;
-GRANT UPDATE (claimed_at, encrypted_code, encrypted_verifier)
+GRANT UPDATE (claimed_at, encrypted_code, encrypted_verifier, encrypted_refresh_token)
   ON public.mail_batch_oauth_handoffs TO certify_worker;
 
 -- Worker shares rolling per-sender rate-limit slots without altering quotas or allowlists.

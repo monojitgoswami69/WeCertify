@@ -1,3 +1,13 @@
+function workerConnectSources() {
+  try {
+    const url = new URL(process.env.WORKER_URL ?? '');
+    const wsProtocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+    return ` ${url.origin} ${wsProtocol}//${url.host}`;
+  } catch {
+    return '';
+  }
+}
+
 function getR2Origin() {
   try {
     const url = new URL(process.env.R2_PUBLIC_BASE_URL ?? '');
@@ -17,7 +27,7 @@ export function appContentSecurityPolicy(nonce = '') {
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com",
     "font-src 'self' data: https://fonts.gstatic.com",
     "img-src 'self' data: blob: https:",
-    `connect-src 'self' data: blob: https://fonts.googleapis.com https://fonts.gstatic.com https://accounts.google.com https://oauth2.googleapis.com https://www.googleapis.com https://*.r2.cloudflarestorage.com ${r2Origin}`,
+    `connect-src 'self' data: blob: https://fonts.googleapis.com https://fonts.gstatic.com https://accounts.google.com https://oauth2.googleapis.com https://www.googleapis.com https://*.r2.cloudflarestorage.com ${r2Origin}${workerConnectSources()}`,
     'frame-src https://accounts.google.com',
     "worker-src 'self' blob:",
     "object-src 'none'",

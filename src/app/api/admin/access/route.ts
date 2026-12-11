@@ -43,7 +43,7 @@ export async function POST(request: Request) {
 
   const { email, role } = result.data;
   if (!await addToPlatformAccess(email, role, admin)) return accessDenied();
-  await sendAccountNotice(email, 'access-granted');
+  await sendAccountNotice(email, 'access-granted', new URL(request.url).origin);
   return ok({ access: await listPlatformAccess(), callerRole: admin.role });
 }
 
@@ -59,7 +59,7 @@ export async function PUT(request: Request) {
 
   const { email, canIssueCertificates } = result.data;
   if (!await updateIssuanceAccess(email, canIssueCertificates, admin.role)) return accessDenied();
-  await sendAccountNotice(email, canIssueCertificates ? 'issuance-enabled' : 'issuance-disabled');
+  await sendAccountNotice(email, canIssueCertificates ? 'issuance-enabled' : 'issuance-disabled', new URL(request.url).origin);
   return ok({ access: await listPlatformAccess(), callerRole: admin.role });
 }
 
@@ -92,6 +92,6 @@ export async function DELETE(request: Request) {
     return NextResponse.json({ detail: 'Enter a valid email address' }, { status: 400 });
   }
   if (!await removeFromPlatformAccess(result.data, admin.role)) return accessDenied();
-  await sendAccountNotice(result.data, 'access-removed');
+  await sendAccountNotice(result.data, 'access-removed', new URL(request.url).origin);
   return ok({ access: await listPlatformAccess(), callerRole: admin.role });
 }

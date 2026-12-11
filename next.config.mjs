@@ -3,7 +3,7 @@ import { appContentSecurityPolicy } from './src/lib/content-security-policy.mjs'
 const isDev = process.env.NODE_ENV === 'development';
 
 const securityHeaders = [
-  { key: 'Content-Security-Policy', value: appContentSecurityPolicy() },
+  { key: 'Content-Security-Policy', value: appContentSecurityPolicy },
   { key: 'X-Content-Type-Options', value: 'nosniff' },
   { key: 'X-Frame-Options', value: 'DENY' },
   { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
@@ -16,6 +16,7 @@ const securityHeaders = [
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  allowedDevOrigins: ['127.0.0.1'],
   reactStrictMode: true,
   poweredByHeader: false,
   images: {
@@ -39,7 +40,11 @@ const nextConfig = {
     return [
       {
         source: '/(.*)',
-        headers: securityHeaders,
+        headers: securityHeaders.map((header) => (
+          header.key === 'Content-Security-Policy'
+            ? { ...header, value: header.value() }
+            : header
+        )),
       },
       {
         source: '/:homepage(home\\.html)?',
