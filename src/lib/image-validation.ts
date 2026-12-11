@@ -12,7 +12,7 @@ export type SupportedImageType = 'png' | 'jpeg' | 'webp';
 /** Bounded pixel budget: covers 8K+ print templates while preventing OOM bombs. */
 export const MAX_IMAGE_EDGE = 12_000;
 export const MAX_IMAGE_PIXELS = 48_000_000;
-/** Background rendering budget for the Basic worker's 512 MB process. */
+/** Background rendering budget. A max-size template was measured in a 512 MB process. */
 export const MAX_BACKGROUND_TEMPLATE_PIXELS = 16_000_000;
 /** Strict 10 MB template upload limit (delivered directly via Cloudflare R2). */
 export const MAX_TEMPLATE_BYTES = 10 * 1024 * 1024;

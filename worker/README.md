@@ -1,6 +1,6 @@
 # WeCertify Background Mail Worker
 
-Private Heroku `worker` process that dequeues background certificate mailing jobs from Neon Postgres, renders high-resolution PNG and PDF certificates from locked event designs using Skia (`@napi-rs/canvas`), exchanges ephemeral PKCE OAuth codes in memory, and sends directly through the issuer's Gmail account.
+Long-running process that dequeues background certificate mailing jobs from Neon Postgres, renders high-resolution PNG and PDF certificates from locked event designs using Skia (`@napi-rs/canvas`), exchanges ephemeral PKCE OAuth codes in memory, and sends directly through the issuer's Gmail account. It runs on any host. The root `Dockerfile` is the image.
 
 ---
 
@@ -29,9 +29,9 @@ node --env-file=.env dist/worker/src/index.js
 
 ## 2. Environment Variables & Secrets Matrix
 
-Keep **Heroku worker**, **Vercel**, and **Google OAuth** secrets strictly scoped:
+Keep the **worker**, the **app**, and **Google OAuth** secrets strictly scoped:
 
-| Variable | Vercel | Heroku Worker | Purpose |
+| Variable | Vercel | Worker | Purpose |
 |---|:---:|:---:|---|
 | `DATABASE_URL` | **Required** | — | App role connection (`neondb_owner` or pooled app role). |
 | `WORKER_DATABASE_URL` | — | **Required** | Dedicated least-privilege `certify_worker` role (`worker/sql/create-worker-role.sql`). |
@@ -39,6 +39,8 @@ Keep **Heroku worker**, **Vercel**, and **Google OAuth** secrets strictly scoped
 | `GMAIL_TOKEN_ENCRYPTION_KEY` | Optional | **Never** | Only used by the legacy browser `google_credentials` store. |
 | `WECERTIFY_WORKER_API_KEY` | **Required** | **Required** | Shared 64-hex AES-256-GCM key binding `(handoffId, userId, batchId, kind)` on PKCE handoffs. |
 | `ENABLE_BACKGROUND_MAIL_WORKER` | **Required (`true`)** | — | Explicit rollout gate activating background delivery UI & `/api/mail-batches`. |
+| `WORKER_URL` | Optional | — | Origin of the worker listener, with no path. The app appends the route, such as `/internal/mail-format`. |
+| `WORKER_PORT` | — | Optional (`0`) | Port for that listener. `0` leaves it off. Additional private routes share this port. |
 | `NEXT_PUBLIC_GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_ID` | **Required** | **Required** | Google OAuth Web Client ID. |
 | `GOOGLE_CLIENT_SECRET` | Existing app OAuth configuration | **Required** | The worker exchanges the background OAuth code. |
 | `NEXT_PUBLIC_APP_URL` | **Required** | Optional | Public HTTPS origin (`https://wecertify.tech`) fallback for QR links. |
@@ -72,30 +74,20 @@ Construct `WORKER_DATABASE_URL` using the Neon **pooled** hostname (`-pooler`) w
 
 ---
 
-## 4. Heroku Deployment ($7 Basic Dyno, 512 MB RAM)
+## 4. Running the worker
 
-The Heroku app builds from the repo root so the worker can share `src/lib/*` and `src/db/schema.ts`, and the root `Procfile` launches the private worker process. Heroku’s Node buildpack uses the root `heroku-postbuild` script to install, compile, and prune the worker.
+The worker is a long-running Node process. The image builds from the repo root so the worker can share `src/lib/*` and `src/db/schema.ts`.
 
 ```bash
-# Example one-time setup
-heroku create wecertify-mail-worker
-heroku buildpacks:set heroku/nodejs
-
-# Configure required worker secrets
-heroku config:set \
-  WORKER_DATABASE_URL="postgresql://certify_worker:...@ep-xxx-pooler.../neondb?sslmode=require" \
-  GOOGLE_CLIENT_ID="..." \
-  GOOGLE_CLIENT_SECRET="..." \
-  WECERTIFY_WORKER_API_KEY="..." \
-  NEXT_PUBLIC_APP_URL="https://wecertify.tech" \
-  R2_ACCOUNT_ID="..." R2_BUCKET="wecertify" R2_PUBLIC_BASE_URL="https://assets.wecertify.tech" \
-  R2_ACCESS_KEY_ID="..." R2_SECRET_ACCESS_KEY="..."
-
-# After deployment, explicitly start the worker process
-heroku ps:scale worker=1:Basic
+docker build -t wecertify-worker .
+docker run --env-file worker/.env -p 8081:8081 wecertify-worker
 ```
 
-Configure `R2_PUBLIC_BASE_URL` for public artwork and supply R2 access keys only when private, signed reads are needed. Deploy the worker with one delivery slot initially. Apply the schema and provision the role before starting the worker. Enable the Vercel feature flag after a test batch succeeds in staging.
+The container starts `node dist/worker/src/index.js` and reads the process environment. It does not read `worker/.env` itself. `--env-file` is how Docker injects that file. Set `WORKER_PORT` to publish the private listener, and leave it unset or `0` to poll only.
+
+A host without Docker runs the same command after `npm ci --include=dev --prefix worker && npm run build --prefix worker && npm prune --omit=dev --prefix worker`. The root `Procfile` is that command for a host that reads a process file. A Heroku Node buildpack runs the root `heroku-postbuild` script, which is the same compile. Nothing in the worker reads a Heroku variable.
+
+Configure `R2_PUBLIC_BASE_URL` for public artwork and supply R2 access keys only when private, signed reads are needed. Start with one delivery slot. Apply the schema and provision the role before starting the worker. Enable background mail on the app after a test batch succeeds.
 
 ### Isolated integration tests
 
@@ -110,17 +102,17 @@ Long or repeated Gmail cooldowns and project quota errors pause the batch with r
 ## 5. Operations Runbook
 
 ### A. Batch shows `paused_auth` ("Paused — Gmail re-authorization needed")
-- **Cause**: Short-lived Google access token (~1h) expired during a large batch, a Heroku dyno restarted/cycled cleanly via `SIGTERM`, the OAuth handoff expired (>180s) before claiming, or the issuer picked the wrong Google account in consent.
+- **Cause**: Short-lived Google access token (~1h) expired during a large batch, the process restarted or stopped on `SIGTERM`, the OAuth handoff expired (>180s) before claiming, or the issuer picked the wrong Google account in consent.
 - **Action**: Open **Dashboard → Event → Email delivery → Re-authorize Gmail to resume** (or Studio Email tab) and sign in with the issuing email address. Completed items are never re-sent.
 
 ### B. Items show `unknown` ("unconfirmed" — worker crash or Gmail 5xx/timeout)
 - **Cause**: The worker lost its response from `gmail.googleapis.com` *after* submission started, or crashed while an item was in `sending` state. WeCertify refuses to auto-retry these to prevent duplicate certificates.
 - **Action**: Check **Gmail Sent** for that recipient and subject, then open **Dashboard → Event → Email delivery → Review uncertain sends**. Choose **Found in Sent** to confirm the send. If you cannot find it, choose **Allow send** for a first attempt or **Keep previous acceptance** for a resend.
 
-### C. Memory warnings (`rssMb >= 420`) or Heroku `R14`
-- **Action**: Start with `WORKER_SEND_CONCURRENCY=1` and measure Linux dyno memory before increasing it. Background rendering caps the original at 16 megapixels and decoded image overlays at 8 megapixels combined. If both attachments exceed 24 MiB, choose PDF only. Larger templates are still available through the regular send flow.
+### C. Memory warnings (`rssMb >= WORKER_MEMORY_SOFT_LIMIT_MB`)
+- **Action**: Start with `WORKER_SEND_CONCURRENCY=1` and measure Linux RSS before increasing it. Background rendering caps the original at 16 megapixels and decoded image overlays at 8 megapixels combined. If both attachments exceed 24 MiB, choose PDF only. Larger templates are still available through the regular send flow.
 
-Local benchmarks use one delivery slot and a mock Gmail endpoint. Four sequential PDF sends from a textured 14.63 MiB, 4000×4000 JPEG peaked at 398 MiB of process RSS, compared with 554 MiB before the rendering and upload changes. A 16-recipient run peaked at 436 MiB, including a separate run with an 8-megapixel overlay. Measure representative templates on the Linux dyno before increasing throughput.
+Local benchmarks use one delivery slot and a mock Gmail endpoint. Four sequential PDF sends from a textured 14.63 MiB, 4000×4000 JPEG peaked at 398 MiB of process RSS, compared with 554 MiB before the rendering and upload changes. A 16-recipient run peaked at 436 MiB, including a separate run with an 8-megapixel overlay. Measure representative templates on the host before increasing throughput.
 
-### D. Stalled worker (`status = 'running'` with dead dyno)
+### D. Stalled worker (`status = 'running'` after the process died)
 - Leases expire after `WORKER_LEASE_SECONDS` (default 90 seconds). A healthy worker returns interrupted renders to the queue and marks interrupted Gmail attempts as unconfirmed. If recipients are still queued, the batch waits for reauthorization. Otherwise, it shows the completed delivery report.

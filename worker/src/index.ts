@@ -3,7 +3,7 @@ import { loadWorkerEnv } from './env.js';
 import { loadLocalWorkerEnv } from './local-env.js';
 import { createWorkerLogger } from './logger.js';
 import { processSingleQueuedBatch } from './processor.js';
-import { startMailFormatServer } from './size-server.js';
+import { startWorkerServer } from './server.js';
 import { deliverPoolNotices } from './notice-store.js';
 
 function waitPoll(ms: number, signal: AbortSignal): Promise<void> {
@@ -43,9 +43,9 @@ async function main() {
   process.once('SIGTERM', () => initiateShutdown('SIGTERM'));
   process.once('SIGINT', () => initiateShutdown('SIGINT'));
 
-  const sizeServer = env.WORKER_SIZE_PORT > 0
-    ? startMailFormatServer({
-        port: env.WORKER_SIZE_PORT,
+  const httpServer = env.WORKER_PORT > 0
+    ? startWorkerServer({
+        port: env.WORKER_PORT,
         handoffKey: env.WECERTIFY_WORKER_API_KEY,
         pool,
         logger,
@@ -90,7 +90,7 @@ async function main() {
     }
   } finally {
     clearInterval(noticeTimer);
-    if (sizeServer) await new Promise((resolve) => sizeServer.close(() => resolve(undefined)));
+    if (httpServer) await new Promise((resolve) => httpServer.close(() => resolve(undefined)));
     await pool.end().catch(() => {});
     clearTimeout(shutdownTimer);
     logger.info('Worker exited cleanly');

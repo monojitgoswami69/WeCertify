@@ -16,7 +16,7 @@ import { env, googleClientId } from './env';
 import { isWithinImagePixelBudget, MAX_BACKGROUND_TEMPLATE_PIXELS } from './image-validation';
 import { issuedMailFormats, readMailPreferences, singleRecipientEmail } from './mail-preferences';
 import { attachmentOptionAllows } from './mail-formats';
-import { sendBatchQueuedNotice } from './platform-mail';
+import { sendBatchQueuedNotice } from './platform-notice-queue';
 import { scheduleForQueuedBatch } from './batch-queue-notice';
 import { mailFormatCheckConfigured, requestMailFormat } from './worker-size';
 import { canClaimMail } from './mail-delivery';

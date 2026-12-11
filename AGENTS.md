@@ -27,8 +27,7 @@ After every change that alters behavior, architecture, environment, data, or the
 
 ## Dependencies and code health
 
-- Prefer the latest release of a dependency, but only after it has been published for at least 4 days. Skip a version younger than that. Do not stay on an older release once a qualifying latest release exists, unless that release fails the build or tests.
-- `jspdf@4.2.1` currently depends on `dompurify@3.4.17`, which fails `npm audit --omit=dev --audit-level=high`. When bumping, wait until the fixed release is at least 4 days old, then upgrade and re-run the audit.
+- Prefer the latest release of a dependency, but only after it has been published for at least 4 days. Skip a version younger than that. Do not stay on an older release once a qualifying latest release exists, unless that release fails the build or tests. `jspdf@4.2.1` allows `dompurify@^3.3.1`. The lockfiles pin `3.5.1`, which is what clears `npm audit --omit=dev --audit-level=high`.
 - Write the smallest change that solves the task. Match the surrounding style. Do not add narrating comments.
 - Delete dead code, unused exports, and files your change makes obsolete. Do not leave a second path "just in case" after the product decision has moved.
 - Do not add dependencies, abstractions, or error handling for cases the code does not have.
@@ -55,7 +54,7 @@ Read `node_modules/next/dist/docs/` before using a Next API. This tree is Next.j
 
 WeCertify lets an approved organizer design a certificate, issue it to a roster, email it, and let the recipient verify it.
 
-Vercel runs the Next.js app. Neon Postgres stores accounts, events, issued certificates, and queues. Cloudflare R2 stores artwork. A private Heroku worker (`worker/`, `Procfile`) claims mail jobs, renders PNG and PDF with Skia, and sends them through the issuer's own Gmail account. Mailtrap sends only short platform notices to the issuer. Certificate files never go through Mailtrap.
+Vercel runs the Next.js app. Neon Postgres stores accounts, events, issued certificates, and queues. Cloudflare R2 stores artwork. A separate worker process (`worker/`) claims mail jobs, renders PNG and PDF with Skia, and sends them through the issuer's own Gmail account. The root `Dockerfile` builds that process, and any host can run it. The root `Procfile` is only for a host that reads one. Mailtrap sends only short platform notices to the issuer. Certificate files never go through Mailtrap.
 
 An issued design and its recipient fields are frozen. Later edits to a template, a font, or the issuer's profile do not rewrite an issued certificate. Regeneration uses the locked row.
 
@@ -79,7 +78,7 @@ Public verification must keep working for certificates that were already issued.
 
 ## Rendering
 
-Canvas Studio, browser export, the browser mail path, the public verify preview, and the Heroku worker do not each invent a layout.
+Canvas Studio, browser export, the browser mail path, the public verify preview, and the worker do not each invent a layout.
 
 - `src/lib/certificate-paint.ts` (`paintCertificate`) draws artwork, overlays, QR codes, and text in one order.
 - `src/lib/certificate-text.ts` fits text into the box and draws it. Sizes are in template pixels. The fitter binary-searches in 0.25 px steps using `measureText`.
@@ -106,11 +105,11 @@ Background delivery is off until `ENABLE_BACKGROUND_MAIL_WORKER=true` and `WECER
 
 The issuer's Google consent uses a short-lived PKCE handoff. The app encrypts the one-time code and the verifier with `WECERTIFY_WORKER_API_KEY` before they touch `mail_batch_oauth_handoffs`. The ciphertext is bound to that handoff, user, and batch. The worker decrypts it, exchanges the code, and clears the ciphertext. A copied row will not decrypt for someone else. The user's login cookie never reaches the worker, so that shared key is the API key between the two processes and the encryption key for the handoff. Both sides must have the same value.
 
-One batch renders at a time. A Postgres advisory lock enforces that, because two max-size templates in one 512 MB process were OOM-killed. Draws inside a batch are also serialized. `WORKER_SEND_CONCURRENCY` is how many Gmail uploads overlap. The default is 1. The schema allows 1 through 5. Four slots were the measured safe ceiling on the 512 MB dyno. The ceiling is 5 because the operator asked to run five. Do not raise it further without measuring Linux RSS on a representative template.
+One batch renders at a time. A Postgres advisory lock enforces that, because two max-size templates in one 512 MB process were OOM-killed. Draws inside a batch are also serialized. `WORKER_SEND_CONCURRENCY` is how many Gmail uploads overlap. The default is 1. The schema allows 1 through 5. Four slots were the measured safe ceiling in a 512 MB process. The ceiling is 5 because that is the highest concurrency that was asked for and checked. Do not raise it further without measuring Linux RSS on a representative template, on the host that will run it.
 
 Sustained send rate is about 55 certificates a minute. That is the app's Gmail cap (`DEFAULT_MAILS_PER_MINUTE`). A short batch can look faster because it never fills the minute. Per-account limits live on `platform_access` and are enforced in Postgres. Gmail quota pauses the batch. The issuer reauthorizes to resume. Unconfirmed sends stay out of automatic retry.
 
-`POST /api/events/{id}/mail-format` asks the worker which of `both`, `either`, `pdf-only`, `png-only`, or `none` fits in 24 MB. The background panel uses that result. The email sidebar's PDF and PNG switches do not. Without `WORKER_SIZE_URL` on the app and `WORKER_SIZE_PORT` on the worker, the route returns 503 and enqueue skips the check. If the URL is set and the worker is down, enqueue fails the measurement instead of skipping it. Do not set `WORKER_SIZE_URL` until the worker is actually listening.
+`POST /api/events/{id}/mail-format` asks the worker which of `both`, `either`, `pdf-only`, `png-only`, or `none` fits in 24 MB. The background panel uses that result. The email sidebar's PDF and PNG switches do not. The worker listens for that call, and any later private routes, on `WORKER_PORT`. `0` leaves the listener off. The app reaches it at `WORKER_URL`, the origin only, and the route path lives in code (`/internal/mail-format` today). Without both, the route returns 503 and enqueue skips the check. If the URL is set and the worker is down, enqueue fails the measurement instead of skipping it. Do not set `WORKER_URL` until the worker is actually listening.
 
 Worker tuning, with code defaults:
 
@@ -120,7 +119,7 @@ Worker tuning, with code defaults:
 | `WORKER_LEASE_SECONDS` | 90 | How long a claimed batch stays locked. After this, a dead worker's batch can be recovered. Allowed 30–600. |
 | `WORKER_HEARTBEAT_SECONDS` | 20 | How often a live worker renews the lease. Must be shorter than the lease. |
 | `WORKER_SEND_CONCURRENCY` | 1 | Overlapping Gmail uploads inside one batch. Allowed 1–5. |
-| `WORKER_MEMORY_SOFT_LIMIT_MB` | 420 | Log a warning when process RSS reaches this. It does not stop the batch. Allowed 128–490, under a 512 MB dyno. |
+| `WORKER_MEMORY_SOFT_LIMIT_MB` | 420 | Log a warning when process RSS reaches this. It does not stop the batch. Allowed from 128 MB up. The default sits near the measured RSS of a max-size template. |
 
 If the worker restarts or the Gmail token expires with mail still queued, the batch becomes `paused_auth`. Completed recipients are not sent again. The issuer reauthorizes from the event.
 
@@ -154,15 +153,15 @@ CORS on the bucket must allow the app origins to send `Content-Type` and `If-Non
 
 ## Environment
 
-App (`.env`, Vercel): Google client id and secret, `JWT_SECRET` (at least 32 characters in production), `ADMIN_EMAIL`, optional `AUTH_PASSWORD`, pooled `DATABASE_URL`, `NEXT_PUBLIC_APP_URL`, R2, `WECERTIFY_WORKER_API_KEY` when background mail or the size check is on, `ENABLE_BACKGROUND_MAIL_WORKER`, `WORKER_SIZE_URL`, optional `GMAIL_TOKEN_ENCRYPTION_KEY`. `AUTH_USERNAME` is unused. Do not add it back.
+App (`.env`, Vercel): Google client id and secret, `JWT_SECRET` (at least 32 characters in production), `ADMIN_EMAIL`, optional `AUTH_PASSWORD`, pooled `DATABASE_URL`, `NEXT_PUBLIC_APP_URL`, R2, `WECERTIFY_WORKER_API_KEY` when background mail or a worker route is on, `ENABLE_BACKGROUND_MAIL_WORKER`, `WORKER_URL` (origin only), optional `GMAIL_TOKEN_ENCRYPTION_KEY`. `AUTH_USERNAME` is unused. Do not add it back.
 
-Worker (`worker/.env`, Heroku config): `WORKER_DATABASE_URL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `WECERTIFY_WORKER_API_KEY`, Mailtrap, `NEXT_PUBLIC_APP_URL`, `R2_PUBLIC_BASE_URL`, optional R2 read keys, `WORKER_SIZE_PORT`, and the tuning variables above. `npm run dev` and `npm start` in `worker/` load `worker/.env`. Heroku uses config vars. The Procfile does not read the file.
+Worker (the process environment, `worker/.env` locally): `WORKER_DATABASE_URL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `WECERTIFY_WORKER_API_KEY`, Mailtrap, `NEXT_PUBLIC_APP_URL`, `R2_PUBLIC_BASE_URL`, optional R2 read keys, `WORKER_PORT` (0 leaves the listener off), and the tuning variables above. The worker id is the host name, the pid, and a random suffix, unless `WORKER_ID` is set. `npm run dev` and `npm start` in `worker/` load `worker/.env`. The Docker image reads only the process environment. Worker TypeScript paths point shared imports at `worker/node_modules`, so the image compiles without installing the Next.js app. When a shared module needs another package the worker already depends on, add that path.
 
 `worker/src/local-env.ts` fills only keys that are not already set, and it prefers `worker/.env` when the process is started from the repo root.
 
 ## Worker recovery
 
-- `paused_auth`: the Gmail token expired, the dyno restarted, the handoff expired, or the issuer picked the wrong Google account. Reauthorize from the event. Do not resend accepted recipients.
+- `paused_auth`: the Gmail token expired, the process restarted, the handoff expired, or the issuer picked the wrong Google account. Reauthorize from the event. Do not resend accepted recipients.
 - `unknown` on an item: the worker lost the Gmail response or crashed after submission started. Do not auto-retry. The issuer checks Gmail Sent, then marks it found or allows one send.
 - Lease expiry (`WORKER_LEASE_SECONDS`, default 90) returns an interrupted render to the queue and leaves an interrupted Gmail attempt unconfirmed.
 - Memory warnings at `WORKER_MEMORY_SOFT_LIMIT_MB` are a signal to lower concurrency or send PDF only. They are not an automatic stop.

@@ -11,15 +11,21 @@ export interface MailFormatReport {
   hasQr: boolean;
 }
 
+function workerOrigin(): string | null {
+  if (!env.WORKER_URL) return null;
+  return new URL(env.WORKER_URL).origin;
+}
+
 export function mailFormatCheckConfigured(): boolean {
-  return Boolean(env.WORKER_SIZE_URL && env.WECERTIFY_WORKER_API_KEY);
+  return Boolean(workerOrigin() && env.WECERTIFY_WORKER_API_KEY);
 }
 
 export async function requestMailFormat(eventId: string, userId: string): Promise<MailFormatReport> {
-  if (!env.WORKER_SIZE_URL || !env.WECERTIFY_WORKER_API_KEY) {
+  const origin = workerOrigin();
+  if (!origin || !env.WECERTIFY_WORKER_API_KEY) {
     throw new Error('Attachment sizing is not configured.');
   }
-  const response = await fetch(env.WORKER_SIZE_URL, {
+  const response = await fetch(`${origin}/internal/mail-format`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',

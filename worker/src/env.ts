@@ -19,16 +19,15 @@ const workerEnvSchema = z.object({
   R2_ACCESS_KEY_ID: z.string().min(1).optional(),
   R2_SECRET_ACCESS_KEY: z.string().min(1).optional(),
 
-  // Dyno tuning & runtime bounds (calibrated for a single $7 Heroku Basic 512 MB dyno)
-  DYNO: z.string().optional(),
+  // Process tuning. These bounds are host-independent.
   WORKER_ID: z.string().optional(),
   WORKER_POLL_INTERVAL_MS: z.coerce.number().int().min(200).max(60_000).default(2500),
   WORKER_LEASE_SECONDS: z.coerce.number().int().min(30).max(600).default(90),
   WORKER_HEARTBEAT_SECONDS: z.coerce.number().int().min(5).max(120).default(20),
   WORKER_SEND_CONCURRENCY: z.coerce.number().int().min(1).max(5).default(1),
-  WORKER_MEMORY_SOFT_LIMIT_MB: z.coerce.number().int().min(128).max(490).default(420),
+  WORKER_MEMORY_SOFT_LIMIT_MB: z.coerce.number().int().min(128).max(1_048_576).default(420),
   WORKER_SHUTDOWN_GRACE_MS: z.coerce.number().int().min(1000).max(25_000).default(20_000),
-  WORKER_SIZE_PORT: z.coerce.number().int().min(0).max(65535).default(0),
+  WORKER_PORT: z.coerce.number().int().min(0).max(65535).default(0),
 
   // Overridable OAuth/Gmail endpoints for isolated verification suites
   WORKER_GMAIL_API_BASE: z.string().url().default('https://gmail.googleapis.com'),
@@ -44,10 +43,9 @@ export type WorkerEnv = z.infer<typeof workerEnvSchema> & {
 
 let cachedDefaultWorkerId: string | null = null;
 
-function defaultWorkerId(dyno?: string): string {
+function defaultWorkerId(): string {
   if (!cachedDefaultWorkerId) {
-    const tag = dyno || os.hostname();
-    cachedDefaultWorkerId = `${tag}:${process.pid}:${randomBytes(3).toString('hex')}`;
+    cachedDefaultWorkerId = `${os.hostname()}:${process.pid}:${randomBytes(3).toString('hex')}`;
   }
   return cachedDefaultWorkerId;
 }
@@ -69,6 +67,6 @@ export function loadWorkerEnv(raw: NodeJS.ProcessEnv = process.env): WorkerEnv {
     ...parsed,
     resolvedDatabaseUrl,
     resolvedGoogleClientId,
-    resolvedWorkerId: parsed.WORKER_ID || defaultWorkerId(parsed.DYNO),
+    resolvedWorkerId: parsed.WORKER_ID || defaultWorkerId(),
   };
 }

@@ -38,7 +38,7 @@ async function countInkPixelsInRegion(
   return dark;
 }
 
-describe('worker Skia certificate renderer fidelity & 512 MB memory budget', () => {
+describe('worker Skia certificate renderer fidelity and memory budget', () => {
   const logger = createWorkerLogger('render-test', () => {});
 
   it('stops rendering when the saved display font is unavailable', async () => {
@@ -160,7 +160,7 @@ describe('worker Skia certificate renderer fidelity & 512 MB memory budget', () 
     console.log(`[bench:400x300] renderMs=${renderMs}ms pngKB=${Math.round(rendered.pngBuffer!.byteLength / 1024)} pdfKB=${Math.round(rendered.pdfBuffer!.byteLength / 1024)} rssMB=${currentRssMb()}`);
   });
 
-  it('renders high-resolution 4000x3000 artwork cleanly within the 512 MB dyno budget', async () => {
+  it('renders high-resolution 4000x3000 artwork within the worker memory budget', async () => {
     const certId = '660e8400-e29b-41d4-a716-446655440001';
     const dataUrl = await makeSolidTemplateDataUrl(4000, 3000);
     const design: IssuedEventDesign = {

@@ -42,7 +42,7 @@ const HANDOFF_KEY = 'ab'.repeat(32);
 // publish a p95. Sigma is chosen so the p95 is about 2.5× the median.
 const GMAIL_SERVER_MEDIAN_MS = 708;
 const GMAIL_SERVER_SIGMA = Math.log(2.5) / 1.64485;
-// Extra time the measured MIME body would spend on a 64 Mbps dyno uplink.
+// Extra time the measured MIME body would spend on a 64 Mbps uplink.
 // Localhost hides that transfer, so the stub adds it after reading the body.
 const UPLINK_BYTES_PER_SEC = 8 * 1024 * 1024;
 const UPLINK_RTT_MS = 40;

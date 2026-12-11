@@ -10,7 +10,7 @@ import {
   updateMailLimits,
 } from '../../../../lib/platform-access';
 import { MAX_MAILS_PER_MINUTE, MAX_MAILS_PER_SECOND } from '../../../../lib/mail-limits';
-import { sendAccountNotice } from '../../../../lib/platform-mail';
+import { sendAccountNotice } from '../../../../lib/platform-notice-queue';
 
 const emailSchema = z.string().trim().toLowerCase().max(254).pipe(z.email());
 const grantSchema = z.object({ email: emailSchema, role: z.enum(['user', 'admin']).default('user') });

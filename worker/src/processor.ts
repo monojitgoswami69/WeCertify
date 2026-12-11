@@ -25,7 +25,7 @@ import {
 } from './queue.js';
 import { CertificateAttachmentSizeError, WorkerRenderContext } from './renderer.js';
 import { WorkerFontUnavailableError } from './fonts.js';
-import { sendBatchStartedNotice } from '../../src/lib/platform-mail.js';
+import { sendBatchStartedNotice } from '../../src/lib/platform-notice-queue.js';
 import { DEFAULT_MAILS_PER_MINUTE } from '../../src/lib/mail-limits.js';
 import { noticeStoreFromPool } from './notice-store.js';
 
@@ -179,7 +179,7 @@ async function runClaimedBatch(params: {
 
     const prefs = batch.mailPreferences;
     const concurrency = Math.max(1, env.WORKER_SEND_CONCURRENCY);
-    // Serialize Skia canvas draws across 1 renderer per dyno while bounding overlapping Gmail uploads.
+    // Serialize Skia canvas draws on the one renderer in this process while bounding overlapping Gmail uploads.
     let renderChain = Promise.resolve();
     const withSingleRenderer = <T>(fn: () => Promise<T>): Promise<T> => {
       const next = renderChain.then(fn, fn);
@@ -272,7 +272,7 @@ async function runClaimedBatch(params: {
           );
           peakRssMb = Math.max(peakRssMb, currentRssMb());
           if (peakRssMb >= env.WORKER_MEMORY_SOFT_LIMIT_MB) {
-            logger.warn('Worker memory approached dyno soft budget', {
+            logger.warn('Worker memory approached the soft budget', {
               batchId: batch.id,
               itemId: item.id,
               softLimitMb: env.WORKER_MEMORY_SOFT_LIMIT_MB,
@@ -324,7 +324,7 @@ async function runClaimedBatch(params: {
           }, stopClaims.signal);
           attachments.length = 0;
 
-          // Honor per-sender quota across all dynos & Vercel before claiming `sending`.
+          // Honor per-sender quota across every worker process and the app before claiming `sending`.
           let slot = await reserveWorkerMailSlot(batch.senderEmail, db);
           while (!slot.allowed) {
             if (slot.retryAfter === null) {

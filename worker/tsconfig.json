@@ -9,6 +9,7 @@
     "rootDir": "..",
     "baseUrl": ".",
     "paths": {
+      "@neondatabase/serverless": ["./node_modules/@neondatabase/serverless"],
       "drizzle-orm": ["./node_modules/drizzle-orm"],
       "drizzle-orm/*": ["./node_modules/drizzle-orm/*"],
       "jspdf": ["./node_modules/jspdf"],

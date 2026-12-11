@@ -230,7 +230,7 @@ export const googleCredentials = pgTable('google_credentials', {
 });
 
 /**
- * Background certificate mailing batches executed by the private Heroku worker.
+ * Background certificate mailing batches executed by the worker process.
  * Access tokens NEVER live here (RAM-only in the claiming worker).
  */
 export const mailBatches = pgTable(

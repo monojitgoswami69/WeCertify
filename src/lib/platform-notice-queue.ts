@@ -1,7 +1,30 @@
 import { neon } from '@neondatabase/serverless';
+import { formatWhen, type BatchSchedule } from './batch-schedule';
 import { env } from './env';
 import { mailtrapConfigured, sendPlatformMail } from './platform-mail';
 import { variedNoticeRetryDelayMs } from './notice-retry';
+
+export type AccountNotice = 'access-granted' | 'issuance-enabled' | 'issuance-disabled' | 'access-removed';
+
+const SUBJECTS: Record<AccountNotice, string> = {
+  'access-granted': 'Your WeCertify account has been authorized',
+  'issuance-enabled': 'Certificate sending is enabled on your WeCertify account',
+  'issuance-disabled': 'Certificate sending is turned off on your WeCertify account',
+  'access-removed': 'Your WeCertify access has been removed',
+};
+
+function accountBody(kind: AccountNotice): string {
+  if (kind === 'access-granted') {
+    return 'An administrator authorized your email address to sign in to WeCertify. You can sign in with Google using this address.';
+  }
+  if (kind === 'issuance-enabled') {
+    return 'An administrator enabled certificate sending on your WeCertify account. You can issue certificates and send them from your Gmail account.';
+  }
+  if (kind === 'issuance-disabled') {
+    return 'An administrator turned off certificate sending on your WeCertify account. You can still sign in. Issuing and mailing certificates is paused until an administrator enables it again.';
+  }
+  return 'An administrator removed your WeCertify access. You can no longer sign in with this address. Existing certificate links are unchanged.';
+}
 
 export interface NoticeStore {
   query<T>(text: string, params?: unknown[]): Promise<{ rows: T[] }>;
@@ -65,6 +88,38 @@ export async function enqueuePlatformNoticeOn(store: NoticeStore, to: string, su
 
 export async function enqueuePlatformNotice(to: string, subject: string, body: string): Promise<void> {
   await enqueuePlatformNoticeOn(applicationStore(), to, subject, body);
+}
+
+export async function sendAccountNotice(to: string, kind: AccountNotice): Promise<void> {
+  await enqueuePlatformNotice(to, SUBJECTS[kind], accountBody(kind));
+}
+
+export async function sendBatchQueuedNotice(to: string, schedule: BatchSchedule, certificates: number): Promise<void> {
+  const place = schedule.startingNow
+    ? 'Your batch is first in line and will start as soon as the worker picks it up.'
+    : `Your batch is number ${schedule.position} in line. A batch already ahead of yours is using the worker, so this one waits.`;
+  await enqueuePlatformNotice(
+    to,
+    schedule.startingNow ? 'Your WeCertify batch is first in line' : 'Your WeCertify batch is queued',
+    [
+      place,
+      `Certificates in this batch: ${certificates}.`,
+      `Estimated start: ${formatWhen(schedule.startsAt)}.`,
+      `Estimated completion: ${formatWhen(schedule.finishesAt)}.`,
+      'The estimate uses 55 certificates a minute, the steady Gmail sending pace. A Gmail pause or a very large template can make it longer.',
+    ].join('\n')
+  );
+}
+
+export async function sendBatchStartedNotice(to: string, finishesAt: Date, certificates: number, store?: NoticeStore): Promise<void> {
+  const subject = 'Your WeCertify batch has started';
+  const text = [
+    'The worker is sending your certificates now.',
+    `Certificates in this batch: ${certificates}.`,
+    `Estimated completion: ${formatWhen(finishesAt)}.`,
+  ].join('\n');
+  if (store) await enqueuePlatformNoticeOn(store, to, subject, text);
+  else await enqueuePlatformNotice(to, subject, text);
 }
 
 export async function deliverDueNotices(store: NoticeStore, limit = 5): Promise<number> {

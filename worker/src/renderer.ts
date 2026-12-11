@@ -100,7 +100,7 @@ async function loadArtworkBuffer(imageData: string, fetchImpl: typeof fetch): Pr
 
 /**
  * Single reusable render context per active batch so template artwork, decorative
- * logos, fonts, and the output canvas buffer are allocated only once per dyno.
+ * logos, fonts, and the output canvas buffer are allocated only once per process.
  */
 export class WorkerRenderContext {
   private templateImg: Image | null;

@@ -410,8 +410,8 @@ describe.skipIf(!hasDb)('worker end-to-end reliability, OAuth handoff, isolation
 
     const logger = createWorkerLogger('worker-race', () => {});
     const [c1, c2] = await Promise.all([
-      claimNextQueuedBatch({ ...worker, workerId: 'dyno-1', leaseSeconds: 60, handoffKey: HANDOFF_KEY, logger }),
-      claimNextQueuedBatch({ ...worker, workerId: 'dyno-2', leaseSeconds: 60, handoffKey: HANDOFF_KEY, logger }),
+      claimNextQueuedBatch({ ...worker, workerId: 'worker-1', leaseSeconds: 60, handoffKey: HANDOFF_KEY, logger }),
+      claimNextQueuedBatch({ ...worker, workerId: 'worker-2', leaseSeconds: 60, handoffKey: HANDOFF_KEY, logger }),
     ]);
 
     const winners = [c1, c2].filter(Boolean);
@@ -496,21 +496,21 @@ describe.skipIf(!hasDb)('worker end-to-end reliability, OAuth handoff, isolation
     const { batch } = await enqueueMailBatch({ user: userA, eventId, certificateIds: certIds });
     createdBatchIds.push(batch.id);
 
-    // Simulate a crashed dyno whose lease expired
+    // Simulate a crashed process whose lease expired
     const past = new Date(Date.now() - 180_000);
     await db
       .update(mailBatches)
-      .set({ status: 'running', leaseOwner: 'dead-dyno', leaseExpiresAt: past })
+      .set({ status: 'running', leaseOwner: 'dead-worker', leaseExpiresAt: past })
       .where(eq(mailBatches.id, batch.id));
 
     await db
       .update(mailBatchItems)
-      .set({ status: 'rendering', lockedBy: 'dead-dyno' })
+      .set({ status: 'rendering', lockedBy: 'dead-worker' })
       .where(eq(mailBatchItems.certificateId, certIds[0]));
 
     await db
       .update(mailBatchItems)
-      .set({ status: 'sending', submittedToGmailAt: past, lockedBy: 'dead-dyno' })
+      .set({ status: 'sending', submittedToGmailAt: past, lockedBy: 'dead-worker' })
       .where(eq(mailBatchItems.certificateId, certIds[1]));
 
     await db
