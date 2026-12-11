@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { X, ChevronLeft, ChevronRight, Loader2, Eye } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import { buildVerifyUrlFor } from '../../lib/verification-links';
+import { collectFontFaces } from '../../lib/font-face';
 import { ensureFontsLoaded } from '../../lib/font-loader';
 import type { TextBox, QrZone } from '../../types';
 
@@ -93,10 +94,8 @@ export function SpotCheckButton({ disabled }: { disabled?: boolean }) {
       setRendering(true);
       try {
         const boxes_ = validBoxes as TextBox[];
-        const fonts = new Set(
-          [...boxes_.map((b) => b.fontFamily)].filter((f): f is string => Boolean(f))
-        );
-        if (fonts.size > 0) await ensureFontsLoaded(fonts);
+        const fontFaces = collectFontFaces(boxes_);
+        if (fontFaces.length > 0) await ensureFontsLoaded(fontFaces);
 
         const { generateCertificate } = await import('../../lib/certificate-engine');
         if (seq !== renderSeqRef.current) return;

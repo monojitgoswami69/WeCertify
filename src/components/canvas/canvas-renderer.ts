@@ -1,10 +1,11 @@
 import type { TextBox, ImageElement } from '../../types';
 import type { QrZone } from '../../store/useAppStore';
-import { isFontLoaded, loadGoogleFont, getFontFamilyCSS } from '../../lib/font-loader';
+import { loadGoogleFont, getFontFamilyCSS } from '../../lib/font-loader';
 import type { HandleKey } from '../../lib/canvas-snapping';
 import { drawStyledQr } from '../../lib/qr-renderer';
 import { SAMPLE_QR_URL } from '../../lib/verification-links';
 import { drawCertificateText } from '../../lib/certificate-text';
+import { storedFontFace } from '../../lib/font-face';
 
 export const HANDLE_SIZE = 8;
 export const LABEL_HEIGHT = 20;
@@ -75,7 +76,10 @@ export function drawBoxOnCanvas(
   if (previewEnabled && previewText && 'fontSize' in box) {
     const previewFamily = fontPreview?.boxId === box.id ? fontPreview.fontFamily : null;
     const family = previewFamily || box.fontFamily;
-    if (family && !isFontLoaded(family)) void loadGoogleFont(family);
+    if (family) {
+      const face = storedFontFace(box);
+      void loadGoogleFont(family, face.weight, face.italic);
+    }
 
     ctx.save();
     ctx.scale(effectiveScale, effectiveScale);

@@ -52,9 +52,9 @@ describe('worker Skia certificate renderer fidelity & 512 MB memory budget', () 
       }] },
     };
     await expect(WorkerRenderContext.create(design, logger, fetchFont))
-      .rejects.toThrow('Could not load the saved certificate font (Unavailable Display Fixture)');
+      .rejects.toThrow('Could not load the saved certificate font (Unavailable Display Fixture 400)');
     expect(fetchFont).toHaveBeenCalledTimes(1);
-    expect(new URL(String(fetchFont.mock.calls[0][0])).searchParams.get('family')).toBe('Unavailable Display Fixture');
+    expect(new URL(String(fetchFont.mock.calls[0][0])).searchParams.get('family')).toBe('Unavailable Display Fixture:wght@400');
   });
 
   it('rejects an unapproved template origin and oversized artwork before decoding', async () => {

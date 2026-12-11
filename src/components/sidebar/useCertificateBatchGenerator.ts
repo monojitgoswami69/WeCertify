@@ -12,6 +12,7 @@ import {
   resolveFieldValue,
 } from '../../lib/utils';
 import { generateCertificate } from '../../lib/certificate-engine';
+import { collectFontFaces } from '../../lib/font-face';
 import { ensureFontsLoaded, loadFontsForWorker, type WorkerFontData } from '../../lib/font-loader';
 import { templateImageToBlob } from '../../lib/render-service';
 import { buildVerifyUrlFor } from '../../lib/verification-links';
@@ -431,14 +432,13 @@ export function useCertificateBatchGenerator() {
         generated: successfulCertsRef.current.size,
       });
 
-      const uniqueFonts = new Set(boxes.map((b) => b.fontFamily).filter(Boolean));
-      if (defaultFont) uniqueFonts.add(defaultFont);
+      const fontFaces = collectFontFaces(boxes, defaultFont ? [defaultFont] : []);
 
       let workerFonts: WorkerFontData[] = [];
       try {
         const [loadedWorkerFonts] = await Promise.all([
-          loadFontsForWorker(uniqueFonts),
-          ensureFontsLoaded(uniqueFonts),
+          loadFontsForWorker(fontFaces),
+          ensureFontsLoaded(fontFaces),
         ]);
         workerFonts = loadedWorkerFonts;
       } catch (fontErr) {

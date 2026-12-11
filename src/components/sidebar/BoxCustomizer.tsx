@@ -8,9 +8,76 @@ import { FontSelector } from './FontSelector';
 import { ColorPicker } from './ColorPicker';
 import { CustomSelect } from '../ui/CustomSelect';
 import { resolveFieldValue } from '../../lib/utils';
-import type { HorizontalAlign, VerticalAlign } from '../../types';
+import { getAllGoogleFonts } from '../../lib/font-loader';
+import { constrainFace, italicAvailable, numericWeights, storedFontFace, weightLabel } from '../../lib/font-face';
+import type { Font, HorizontalAlign, TextBox, VerticalAlign } from '../../types';
 
 import { QrCustomizer } from './QrCustomizer';
+
+function FontStyleControls({
+  box,
+  fonts,
+  onChange,
+}: {
+  box: TextBox;
+  fonts: Font[];
+  onChange: (updates: Partial<TextBox>) => void;
+}) {
+  const catalog = fonts.length > 0 ? fonts : getAllGoogleFonts();
+  const font = catalog.find((item) => item.family === box.fontFamily);
+  const weights = numericWeights(font?.variants);
+  const face = storedFontFace(box);
+  const displayWeight = weights.length > 0 && !weights.includes(face.weight) ? constrainFace(box, catalog).weight : face.weight;
+  const canItalic = italicAvailable(font, displayWeight);
+  const weightOptions = (weights.length > 0 ? weights : [displayWeight]).map((weight) => ({
+    value: String(weight),
+    label: weightLabel(weight),
+  }));
+
+  return (
+    <div className="space-y-2">
+      <label className="block text-xs font-semibold text-slate-600">Weight</label>
+      <CustomSelect
+        value={String(displayWeight)}
+        disabled={weightOptions.length < 2}
+        onChange={(value) => {
+          const weight = Number(value);
+          onChange({ fontWeight: weight, italic: italicAvailable(font, weight) && face.italic });
+        }}
+        options={weightOptions}
+      />
+      <div className="flex bg-slate-100 rounded-lg p-0.5">
+        <button
+          type="button"
+          disabled={!canItalic}
+          aria-pressed={canItalic && face.italic}
+          title={canItalic ? 'Italic' : 'This weight has no italic'}
+          onClick={() => onChange({ italic: !face.italic })}
+          className={`flex-1 px-2 py-1.5 rounded-md text-xs font-medium transition-all ${
+            !canItalic
+              ? 'cursor-not-allowed text-slate-300'
+              : face.italic
+                ? 'bg-white text-primary-600 shadow-sm'
+                : 'text-slate-500 hover:text-slate-700'
+          }`}
+        >
+          Italic
+        </button>
+        <button
+          type="button"
+          aria-pressed={face.underline}
+          title="Underline"
+          onClick={() => onChange({ underline: !face.underline })}
+          className={`flex-1 px-2 py-1.5 rounded-md text-xs font-medium transition-all ${
+            face.underline ? 'bg-white text-primary-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'
+          }`}
+        >
+          Underline
+        </button>
+      </div>
+    </div>
+  );
+}
 
 export function BoxCustomizer() {
   const {
@@ -27,6 +94,7 @@ export function BoxCustomizer() {
     setFontPreview,
     setActiveBox,
     setActiveQrId,
+    fonts,
   } = useAppStore();
 
   const { pushState } = useHistoryStore();
@@ -84,6 +152,21 @@ export function BoxCustomizer() {
       setHInput(String(Math.round(activeBox.h)));
     }
   }, [activeBox?.fontSize, activeBox?.x, activeBox?.y, activeBox?.w, activeBox?.h, activeBox?.id]);
+
+  useEffect(() => {
+    if (!activeBox) return;
+    const catalog = fonts.length > 0 ? fonts : getAllGoogleFonts();
+    const next = constrainFace(activeBox, catalog);
+    const weightNeedsWrite = next.weight !== 400
+      ? activeBox.fontWeight !== next.weight
+      : activeBox.fontWeight != null && activeBox.fontWeight !== 400;
+    const italicNeedsWrite = Boolean(activeBox.italic) !== next.italic;
+    if (!weightNeedsWrite && !italicNeedsWrite) return;
+    updateBox(activeBox.id, {
+      ...(weightNeedsWrite ? { fontWeight: next.weight } : {}),
+      ...(italicNeedsWrite ? { italic: next.italic } : {}),
+    });
+  }, [activeBox, fonts, updateBox]);
 
   // If a QR code is selected, render the rich QR customizer
   if (activeQr) {
@@ -355,7 +438,11 @@ export function BoxCustomizer() {
       <div>
         <FontSelector
           value={activeBox.fontFamily}
-          onChange={(fontFamily) => handleUpdate({ fontFamily })}
+          onChange={(fontFamily) => {
+            const catalog = fonts.length > 0 ? fonts : getAllGoogleFonts();
+            const next = constrainFace({ ...activeBox, fontFamily }, catalog);
+            handleUpdate({ fontFamily, fontWeight: next.weight, italic: next.italic });
+          }}
           onPreview={(fontFamily) => {
             if (fontFamily) {
               setFontPreview({ boxId: activeBox.id, fontFamily });
@@ -365,6 +452,8 @@ export function BoxCustomizer() {
           }}
         />
       </div>
+
+      <FontStyleControls box={activeBox} fonts={fonts} onChange={handleUpdate} />
 
       <div className="grid grid-cols-2 gap-3">
         <div>

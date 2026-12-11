@@ -12,6 +12,7 @@ import {
   validateEmailAddress,
 } from '../../lib/utils';
 import { generateCertificate } from '../../lib/certificate-engine';
+import { collectFontFaces } from '../../lib/font-face';
 import { ensureFontsLoaded, loadFontsForWorker } from '../../lib/font-loader';
 import {
   createPooledRenderer,
@@ -185,9 +186,8 @@ export function useEmailBatchRunner() {
         records: Array.from(deliveryRecordsRef.current.values()),
       });
 
-      const uniqueFonts = new Set(boxes.map((b) => b.fontFamily).filter(Boolean));
-      if (defaultFont) uniqueFonts.add(defaultFont);
-      await ensureFontsLoaded(uniqueFonts);
+      const fontFaces = collectFontFaces(boxes, defaultFont ? [defaultFont] : []);
+      await ensureFontsLoaded(fontFaces);
 
       if (!isRetry) {
         setLogs({ firstSent: null, lastSent: null, totalElapsed: 0 });
@@ -209,7 +209,7 @@ export function useEmailBatchRunner() {
         try {
           const templateBlob = await templateImageToBlob(templateImage, templateFile);
           if (templateBlob) {
-            const workerFonts = await loadFontsForWorker(uniqueFonts);
+            const workerFonts = await loadFontsForWorker(fontFaces);
             const renderTasks = records
               .filter(({ rowIndex, row }) => !isAlreadyProcessed(rowIndex)
                 && validateEmailAddress((row[emailColumn] || '').trim()).valid

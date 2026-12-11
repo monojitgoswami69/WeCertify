@@ -1,4 +1,5 @@
 import type { TextBox } from '../types';
+import { certificateFontShorthand, storedFontFace } from './font-face';
 
 type TextContext = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
@@ -20,7 +21,8 @@ function fittedSize(
   font: string,
   cap: number,
   width: number,
-  height: number
+  height: number,
+  face: { weight: number; italic: boolean }
 ): number {
   const maximum = Math.min(cap, height / 1.2);
   if (!(maximum > 0) || !(width > 0)) return 0;
@@ -30,7 +32,7 @@ function fittedSize(
     cache = new Map();
     fittingCaches.set(ctx, cache);
   }
-  const key = `${font}\0${cap}\0${width}\0${height}\0${text}`;
+  const key = `${face.italic ? 'i' : 'n'}\0${face.weight}\0${font}\0${cap}\0${width}\0${height}\0${text}`;
   const cached = cache.get(key);
   if (cached !== undefined) {
     cache.delete(key);
@@ -39,7 +41,7 @@ function fittedSize(
   }
 
   const fits = (size: number) => {
-    ctx.font = `${size}px ${font}`;
+    ctx.font = certificateFontShorthand(size, font, face);
     return ctx.measureText(text).width <= width;
   };
 
@@ -67,8 +69,9 @@ function placeText(ctx: TextContext, text: string, box: TextBox, font: string) {
   const width = box.w - paddingX * 2;
   const height = box.h - paddingBottom;
 
-  const size = fittedSize(ctx, text, font, box.fontSize, width, height);
-  ctx.font = `${size}px ${font}`;
+  const face = storedFontFace(box);
+  const size = fittedSize(ctx, text, font, box.fontSize, width, height, face);
+  ctx.font = certificateFontShorthand(size, font, face);
   ctx.textAlign = box.hAlign || 'center';
   ctx.textBaseline = 'alphabetic';
 
@@ -85,10 +88,25 @@ export function drawCertificateText(ctx: TextContext, text: string, box: TextBox
 
   ctx.save();
   try {
-    const { x, y, width } = placeText(ctx, text, box, font);
+    const { x, y, size, width } = placeText(ctx, text, box, font);
     ctx.fillStyle = box.fontColor;
 
     ctx.fillText(text, x, y, width);
+    if (storedFontFace(box).underline) {
+      const metrics = ctx.measureText(text);
+      const visualWidth = width > 0 && metrics.width > width ? width : metrics.width;
+      const align = ctx.textAlign;
+      const start = align === 'right' || align === 'end' ? x - visualWidth
+        : align === 'left' || align === 'start' ? x
+        : x - visualWidth / 2;
+      ctx.beginPath();
+      ctx.strokeStyle = box.fontColor;
+      ctx.lineWidth = Math.max(1, size / 14);
+      const yLine = y + Math.max(1, size * 0.15);
+      ctx.moveTo(start, yLine);
+      ctx.lineTo(start + visualWidth, yLine);
+      ctx.stroke();
+    }
   } finally {
     ctx.restore();
   }

@@ -3,6 +3,7 @@ import { paintCertificate } from '../../src/lib/certificate-paint.js';
 import type { IssuedEventDesign } from '../../src/lib/event-design.js';
 import { computeExportScale } from '../../src/lib/export-scale.js';
 import { MAX_MAIL_ATTACHMENT_BYTES } from '../../src/lib/mail-staging.js';
+import { collectFontFaces, isGenericFontFamily, storedFontFace, workerFaceFamily } from '../../src/lib/font-face.js';
 import { getFontFamilyCSS } from '../../src/lib/font-loader.js';
 import {
   extractImageDimensions, hasImageMagicBytes, isWithinImagePixelBudget, parseImageDataUrl,
@@ -23,6 +24,13 @@ export interface RenderedMailAttachments {
   filename: string;
   pngBuffer?: Buffer;
   pdfBuffer?: Buffer;
+}
+
+function paintFontFamily(box: TextBox): string {
+  const family = (box.fontFamily || '').replace(/['"\\\r\n]/g, '').trim();
+  if (!family || isGenericFontFamily(family)) return getFontFamilyCSS(family);
+  const face = storedFontFace(box);
+  return `"${workerFaceFamily(family, face.weight, face.italic)}"`;
 }
 
 function readRasterDimensions(bytes: Buffer) {
@@ -141,8 +149,7 @@ export class WorkerRenderContext {
     const templateImg = await loadImage(rawArtwork);
     rawArtwork = null;
 
-    const fontFamilies = new Set(design.layoutConfig.boxes.map((b) => b.fontFamily).filter(Boolean));
-    await ensureWorkerFontsLoaded(fontFamilies, logger, fetchImpl);
+    await ensureWorkerFontsLoaded(collectFontFaces(design.layoutConfig.boxes), logger, fetchImpl);
 
     let overlayPixels = 0;
     const decodeOverlay = async (src: string): Promise<Image | null> => {
@@ -198,7 +205,7 @@ export class WorkerRenderContext {
       verificationUrl: buildVerifyUrlFor(params.certificateId, this.verificationOrigin ?? params.fallbackOrigin),
       text: this.boxes.filter((box) => box.kind === 'static' || box.field).map((box) => ({
         box,
-        font: getFontFamilyCSS(box.fontFamily),
+        font: paintFontFamily(box),
         value: box.kind === 'static' ? box.staticText ?? ''
           : Object.hasOwn(params.renderFields, box.field) ? params.renderFields[box.field] : '',
       })),

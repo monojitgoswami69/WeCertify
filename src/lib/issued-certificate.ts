@@ -1,6 +1,7 @@
 import { sendEmailV2 } from './api-client';
 import { buildVerifyUrlFor } from './verification-links';
 import type { IssuedEventDesign } from './event-design';
+import { collectFontFaces } from './font-face';
 import { ensureFontsLoaded } from './font-loader';
 import { issuedMailFormats } from './mail-preferences';
 import { replaceTemplateVariables, sanitizeFilename } from './utils';
@@ -34,7 +35,7 @@ async function renderIssuedCertificate(
     designImages.set(design, image);
   }
   const [templateImage, unavailable, { generateCertificate }] = await Promise.all([
-    image, ensureFontsLoaded(samples.keys(), samples), import('./certificate-engine'),
+    image, ensureFontsLoaded(collectFontFaces(layout.boxes), samples), import('./certificate-engine'),
   ]);
   if (unavailable.length) {
     throw new IssuedArtworkUnavailableError(`Could not load the certificate font (${unavailable.join(', ')}). Try again when the font is available.`);

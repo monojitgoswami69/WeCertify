@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronDown, Download, FileText, Image as ImageIcon, Loader2, X } from 'lucide-react';
 import { buildVerifyUrlFor } from '@/lib/verification-links';
+import { collectFontFaces } from '@/lib/font-face';
 import { ensureFontsLoaded } from '@/lib/font-loader';
 import { downloadBlob, sanitizeFilename } from '@/lib/utils';
 import type { ImageElement, QrZone, TextBox } from '@/types';
@@ -127,16 +128,12 @@ export function CertificatePreview({
         isPreviewRef.current = Boolean(asset.template?.isPreview);
 
         const boxes = asset.layoutConfig.boxes ?? [];
-        const fonts = new Set<string>(
-          [...boxes.map((b) => b.fontFamily), asset.layoutConfig.defaultFont].filter(
-            (f): f is string => Boolean(f)
-          )
-        );
+        const fontFaces = collectFontFaces(boxes, asset.layoutConfig.defaultFont ? [asset.layoutConfig.defaultFont] : []);
 
         // Decode template image (served via CDN binary URL), load fonts, and load rendering code concurrently.
         const [img, , engine] = await Promise.all([
           decodeImageSrc(templateSrc),
-          fonts.size > 0 ? ensureFontsLoaded(fonts) : Promise.resolve(),
+          fontFaces.length > 0 ? ensureFontsLoaded(fontFaces) : Promise.resolve(),
           import('@/lib/certificate-engine'),
         ]);
         if (cancelled) return;

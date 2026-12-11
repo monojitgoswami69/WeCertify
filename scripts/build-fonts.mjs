@@ -27,31 +27,40 @@ const UPSTREAM_REGISTRY_URL =
 const CACHE_MAX_AGE_MS = 24 * 60 * 60 * 1000; // 24 hours
 
 const CURATED_FALLBACK = [
-  { family: 'Inter', category: 'sans-serif', variants: ['400', '500', '600', '700'], popularity: 10 },
-  { family: 'Roboto', category: 'sans-serif', variants: ['400', '500', '700'], popularity: 10 },
-  { family: 'Montserrat', category: 'sans-serif', variants: ['400', '500', '600', '700'], popularity: 10 },
-  { family: 'Poppins', category: 'sans-serif', variants: ['400', '500', '600', '700'], popularity: 10 },
-  { family: 'Open Sans', category: 'sans-serif', variants: ['400', '500', '600', '700'], popularity: 10 },
-  { family: 'Playfair Display', category: 'serif', variants: ['400', '500', '600', '700'], popularity: 10 },
-  { family: 'Cinzel', category: 'serif', variants: ['400', '500', '600', '700'], popularity: 10 },
-  { family: 'Cormorant Garamond', category: 'serif', variants: ['400', '500', '600', '700'], popularity: 10 },
-  { family: 'Merriweather', category: 'serif', variants: ['400', '700'], popularity: 9 },
-  { family: 'EB Garamond', category: 'serif', variants: ['400', '500', '600', '700'], popularity: 9 },
-  { family: 'Great Vibes', category: 'handwriting', variants: ['400'], popularity: 10 },
-  { family: 'Dancing Script', category: 'handwriting', variants: ['400', '500', '600', '700'], popularity: 10 },
-  { family: 'Alex Brush', category: 'handwriting', variants: ['400'], popularity: 10 },
-  { family: 'Pinyon Script', category: 'handwriting', variants: ['400'], popularity: 10 },
-  { family: 'Allura', category: 'handwriting', variants: ['400'], popularity: 9 },
-  { family: 'Bebas Neue', category: 'display', variants: ['400'], popularity: 9 },
-  { family: 'Oswald', category: 'sans-serif', variants: ['400', '500', '600', '700'], popularity: 9 },
-  { family: 'Roboto Mono', category: 'monospace', variants: ['400', '500', '600', '700'], popularity: 8 },
-  { family: 'JetBrains Mono', category: 'monospace', variants: ['400', '500', '600', '700'], popularity: 8 },
-  { family: 'Jura', category: 'sans-serif', variants: ['600', '700'], popularity: 9 },
-  { family: 'Quicksand', category: 'sans-serif', variants: ['600', '700'], popularity: 9 },
-  { family: 'Saira', category: 'sans-serif', variants: ['400', '500', '600', '700'], popularity: 9 },
-  { family: 'Tomorrow', category: 'sans-serif', variants: ['500', '600', '700', '800'], popularity: 9 },
-  { family: 'Electrolize', category: 'sans-serif', variants: ['400'], popularity: 9 },
+  { family: 'Inter', category: 'sans-serif', variants: ['400', '500', '600', '700'], italicVariants: ['400', '500', '600', '700'], popularity: 10 },
+  { family: 'Roboto', category: 'sans-serif', variants: ['400', '500', '700'], italicVariants: ['400', '500', '700'], popularity: 10 },
+  { family: 'Montserrat', category: 'sans-serif', variants: ['400', '500', '600', '700'], italicVariants: ['400', '500', '600', '700'], popularity: 10 },
+  { family: 'Poppins', category: 'sans-serif', variants: ['400', '500', '600', '700'], italicVariants: ['400', '500', '600', '700'], popularity: 10 },
+  { family: 'Open Sans', category: 'sans-serif', variants: ['400', '500', '600', '700'], italicVariants: ['400', '500', '600', '700'], popularity: 10 },
+  { family: 'Playfair Display', category: 'serif', variants: ['400', '500', '600', '700'], italicVariants: ['400', '500', '600', '700'], popularity: 10 },
+  { family: 'Cinzel', category: 'serif', variants: ['400', '500', '600', '700'], italicVariants: [], popularity: 10 },
+  { family: 'Cormorant Garamond', category: 'serif', variants: ['400', '500', '600', '700'], italicVariants: ['400', '500', '600', '700'], popularity: 10 },
+  { family: 'Merriweather', category: 'serif', variants: ['400', '700'], italicVariants: ['400', '700'], popularity: 9 },
+  { family: 'EB Garamond', category: 'serif', variants: ['400', '500', '600', '700'], italicVariants: ['400', '500', '600', '700'], popularity: 9 },
+  { family: 'Great Vibes', category: 'handwriting', variants: ['400'], italicVariants: [], popularity: 10 },
+  { family: 'Dancing Script', category: 'handwriting', variants: ['400', '500', '600', '700'], italicVariants: [], popularity: 10 },
+  { family: 'Alex Brush', category: 'handwriting', variants: ['400'], italicVariants: [], popularity: 10 },
+  { family: 'Pinyon Script', category: 'handwriting', variants: ['400'], italicVariants: [], popularity: 10 },
+  { family: 'Allura', category: 'handwriting', variants: ['400'], italicVariants: [], popularity: 9 },
+  { family: 'Bebas Neue', category: 'display', variants: ['400'], italicVariants: [], popularity: 9 },
+  { family: 'Oswald', category: 'sans-serif', variants: ['400', '500', '600', '700'], italicVariants: [], popularity: 9 },
+  { family: 'Roboto Mono', category: 'monospace', variants: ['400', '500', '600', '700'], italicVariants: ['400', '500', '600', '700'], popularity: 8 },
+  { family: 'JetBrains Mono', category: 'monospace', variants: ['400', '500', '600', '700'], italicVariants: ['400', '500', '600', '700'], popularity: 8 },
+  { family: 'Jura', category: 'sans-serif', variants: ['600', '700'], italicVariants: [], popularity: 9 },
+  { family: 'Quicksand', category: 'sans-serif', variants: ['600', '700'], italicVariants: [], popularity: 9 },
+  { family: 'Saira', category: 'sans-serif', variants: ['400', '500', '600', '700'], italicVariants: ['400', '500', '600', '700'], popularity: 9 },
+  { family: 'Tomorrow', category: 'sans-serif', variants: ['500', '600', '700', '800'], italicVariants: ['500', '600', '700', '800'], popularity: 9 },
+  { family: 'Electrolize', category: 'sans-serif', variants: ['400'], italicVariants: [], popularity: 9 },
 ];
+
+function catalogHasItalicMetadata(file) {
+  try {
+    const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return Array.isArray(data) && data.length > 0 && Array.isArray(data[0].italicVariants);
+  } catch {
+    return false;
+  }
+}
 
 async function generateFonts() {
   const isForce = process.argv.includes('--force');
@@ -61,7 +70,7 @@ async function generateFonts() {
     try {
       const stats = fs.statSync(OUTPUT_FILE);
       const ageMs = Date.now() - stats.mtimeMs;
-      if (ageMs < CACHE_MAX_AGE_MS && stats.size > 1000) {
+      if (ageMs < CACHE_MAX_AGE_MS && stats.size > 1000 && catalogHasItalicMetadata(OUTPUT_FILE)) {
         console.log(`[build-fonts] Using fresh cached google-fonts.json (${(stats.size / 1024).toFixed(1)} KB)`);
         return;
       }
@@ -89,14 +98,22 @@ async function generateFonts() {
     const formatted = families.map((family) => {
       const item = rawData[family] || {};
       const variants = new Set();
+      const italicVariants = new Set();
       if (item.variants) {
         if (item.variants.normal) Object.keys(item.variants.normal).forEach((w) => variants.add(w));
-        if (item.variants.italic) Object.keys(item.variants.italic).forEach((w) => variants.add(w));
+        if (item.variants.italic) {
+          Object.keys(item.variants.italic).forEach((w) => {
+            variants.add(w);
+            italicVariants.add(w);
+          });
+        }
       }
+      const byWeight = (left, right) => Number(left) - Number(right);
       return {
         family,
         category: item.category || 'sans-serif',
-        variants: Array.from(variants).sort((a, b) => Number(a) - Number(b)),
+        variants: Array.from(variants).sort(byWeight),
+        italicVariants: Array.from(italicVariants).sort(byWeight),
         popularity: 5,
       };
     });

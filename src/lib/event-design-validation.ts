@@ -24,6 +24,14 @@ function matchesImageDimensions(
   return exactMatch || exifSwappedMatch;
 }
 
+function isOptionalFlag(value: unknown): boolean {
+  return value === undefined || typeof value === 'boolean';
+}
+
+function isOptionalFontWeight(value: unknown): boolean {
+  return value === undefined || (typeof value === 'number' && Number.isInteger(value) && value >= 100 && value <= 900);
+}
+
 function isFiniteOptionalNumber(value: unknown, min = -Infinity, max = Infinity): boolean {
   if (value === undefined) return true;
   return typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max;
@@ -48,7 +56,10 @@ export function validateEventLayout(input: unknown): EventLayout | null {
         !isFiniteOptionalNumber(box.y) ||
         !isFiniteOptionalNumber(box.w, 0) ||
         !isFiniteOptionalNumber(box.h, 0) ||
-        !isFiniteOptionalNumber(box.fontSize, 0.1, 10_000)
+        !isFiniteOptionalNumber(box.fontSize, 0.1, 10_000) ||
+        !isOptionalFontWeight(box.fontWeight) ||
+        !isOptionalFlag(box.italic) ||
+        !isOptionalFlag(box.underline)
     )
   ) {
     return null;

@@ -1,5 +1,6 @@
 import type { CsvRow, TextBox } from '../types';
 import { inspectCertificateText } from './certificate-text';
+import { collectFontFaces } from './font-face';
 import { ensureFontsLoaded, getFontFamilyCSS } from './font-loader';
 import { delay, resolveFieldValue } from './utils';
 
@@ -66,7 +67,7 @@ export function relatedRecords(records: ReviewRecord[]) {
 }
 
 export async function inspectBatchLayout(records: ReviewRecord[], boxes: TextBox[], width: number, height: number, signal: AbortSignal) {
-  const fallbackFonts = await ensureFontsLoaded(new Set(boxes.map((box) => box.fontFamily).filter(Boolean)));
+  const fallbackFonts = await ensureFontsLoaded(collectFontFaces(boxes));
   const result = new Map<number, LayoutWarnings>();
   if (signal.aborted) return { result, fallbackFonts };
   const ctx = document.createElement('canvas').getContext('2d');

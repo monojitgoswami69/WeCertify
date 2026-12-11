@@ -3,10 +3,18 @@
  */
 
 import type { Font, FontCategory } from '../types';
-
-const GOOGLE_FONTS_CSS_URL = 'https://fonts.googleapis.com/css2';
+import {
+  faceLabel,
+  fontFacesFromStylesheet,
+  googleFontStylesheetUrl,
+  normalizeFontRequests,
+  pickStylesheetFace,
+  type RequestedFontFace,
+} from './font-face';
 
 const requestedFonts = new Set<string>();
+const requestedFaces = new Map<string, RequestedFontFace[]>();
+const mountedStylesheet = new Map<string, string>();
 const fontStylesheets = new Map<string, Promise<void>>();
 let cachedFonts: Font[] = [];
 let fontPromise: Promise<Font[]> | null = null;
@@ -35,45 +43,48 @@ export function getAllGoogleFonts(): Font[] {
   return cachedFonts.length > 0 ? cachedFonts : CURATED_FALLBACK_FONTS;
 }
 
-export function loadGoogleFont(family: string): boolean {
-  if (!family) return false;
-  if (requestedFonts.has(family)) return true;
+export function loadGoogleFont(family: string, weight = 400, italic = false): boolean {
+  const [face] = normalizeFontRequests([{ family, weight, italic }]);
+  if (!face) return false;
+  const known = requestedFaces.get(face.family) ?? [];
+  const next = known.some((item) => item.weight === face.weight && item.italic === face.italic) ? known : [...known, face];
+  requestedFaces.set(face.family, next);
+  if (typeof document === 'undefined') return true;
 
-  if (typeof document !== 'undefined') {
-    const existing = [...document.querySelectorAll<HTMLLinkElement>('link[data-font]')].find((link) => link.dataset.font === family);
-    if (!existing) {
-      const link = document.createElement('link');
-      link.rel = 'stylesheet';
-      link.setAttribute('data-font', family);
-      // Certificate text uses regular weight. Requesting unsupported weights
-      // rejects the entire stylesheet for many single-weight display fonts.
-      link.href = `${GOOGLE_FONTS_CSS_URL}?family=${encodeURIComponent(family)}&display=swap`;
-      fontStylesheets.set(family, new Promise((resolve) => {
-        const cleanup = () => {
-          clearTimeout(timer);
-          link.removeEventListener('load', settled);
-          link.removeEventListener('error', failed);
-        };
-        const settled = () => {
-          cleanup();
-          resolve();
-        };
-        const failed = () => {
-          cleanup();
-          link.remove();
-          requestedFonts.delete(family);
-          fontStylesheets.delete(family);
-          resolve();
-        };
-        const timer = setTimeout(failed, 4_000);
-        link.addEventListener('load', settled);
-        link.addEventListener('error', failed);
-      }));
-      document.head.appendChild(link);
-    }
-    requestedFonts.add(family);
-  }
+  const href = googleFontStylesheetUrl(face.family, next);
+  if (mountedStylesheet.get(face.family) === href) return true;
 
+  document.querySelector(`link[data-font="${CSS.escape(face.family)}"]`)?.remove();
+  const link = document.createElement('link');
+  link.rel = 'stylesheet';
+  link.setAttribute('data-font', face.family);
+  link.href = href;
+  const ready = new Promise<void>((resolve) => {
+    const cleanup = () => {
+      clearTimeout(timer);
+      link.removeEventListener('load', settled);
+      link.removeEventListener('error', failed);
+    };
+    const settled = () => {
+      cleanup();
+      resolve();
+    };
+    const failed = () => {
+      cleanup();
+      link.remove();
+      if (mountedStylesheet.get(face.family) === href) mountedStylesheet.delete(face.family);
+      requestedFonts.delete(face.family);
+      fontStylesheets.delete(face.family);
+      resolve();
+    };
+    const timer = setTimeout(failed, 4_000);
+    link.addEventListener('load', settled);
+    link.addEventListener('error', failed);
+  });
+  fontStylesheets.set(face.family, ready);
+  mountedStylesheet.set(face.family, href);
+  requestedFonts.add(face.family);
+  document.head.appendChild(link);
   return true;
 }
 
@@ -82,33 +93,34 @@ export function loadGoogleFont(family: string): boolean {
  * FontFaceSet before rendering. MUST be awaited prior to canvas drawing to
  * guarantee certificates render with the correct webfont (not a fallback).
  */
-export async function ensureFontsLoaded(fonts: Iterable<string>, samples?: ReadonlyMap<string, string>): Promise<string[]> {
+export async function ensureFontsLoaded(
+  fonts: Iterable<string | RequestedFontFace>,
+  samples?: ReadonlyMap<string, string>,
+): Promise<string[]> {
   if (typeof document === 'undefined' || !('fonts' in document)) return [];
 
-  const families = Array.from(new Set(fonts)).filter(Boolean);
-  for (const family of families) {
-    loadGoogleFont(family);
-  }
+  const faces = normalizeFontRequests(fonts);
+  for (const face of faces) loadGoogleFont(face.family, face.weight, face.italic);
 
   const unavailable = await Promise.all(
-    families.map(async (family) => {
-      await fontStylesheets.get(family);
-      const name = family.replace(/['"\\\r\n]/g, '');
+    faces.map(async (face) => {
+      await fontStylesheets.get(face.family);
+      const name = face.family.replace(/["\\\r\n]/g, '');
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
-        const fonts = await Promise.race([
-          document.fonts.load(`400 16px "${name}"`, samples?.get(family)),
+        const loaded = await Promise.race([
+          document.fonts.load(`${face.italic ? 'italic' : 'normal'} ${face.weight} 16px "${name}"`, samples?.get(face.family)),
           new Promise<FontFace[]>((resolve) => { timer = setTimeout(() => resolve([]), 4_000); }),
         ]);
-        return fonts.length ? null : family;
+        return loaded.length ? null : faceLabel(face);
       } catch {
-        return family;
+        return faceLabel(face);
       } finally {
         clearTimeout(timer);
       }
     })
   );
-  return unavailable.filter((family): family is string => family !== null);
+  return unavailable.filter((face): face is string => face !== null);
 }
 
 export interface WorkerFontData {
@@ -122,7 +134,11 @@ const workerFontCache = new Map<string, WorkerFontData[]>();
 const workerFontInFlight = new Map<string, Promise<WorkerFontData[]>>();
 const FONT_FETCH_TIMEOUT_MS = 8_000;
 
-async function fetchFamilyFontData(family: string): Promise<WorkerFontData[]> {
+async function fetchFamilyFontData(family: string, faces: RequestedFontFace[]): Promise<WorkerFontData[]> {
+  const cacheKey = googleFontStylesheetUrl(family, faces);
+  const cached = workerFontCache.get(cacheKey);
+  if (cached) return cached;
+
   let css = '';
   const uaHeaders = {
     'User-Agent':
@@ -130,85 +146,40 @@ async function fetchFamilyFontData(family: string): Promise<WorkerFontData[]> {
   };
 
   try {
-    const res = await fetch(
-      `${GOOGLE_FONTS_CSS_URL}?family=${encodeURIComponent(family)}:wght@400;600;700&display=swap`,
-      { headers: uaHeaders, signal: AbortSignal.timeout(FONT_FETCH_TIMEOUT_MS) }
-    );
+    const res = await fetch(cacheKey, { headers: uaHeaders, signal: AbortSignal.timeout(FONT_FETCH_TIMEOUT_MS) });
     if (res.ok) css = await res.text();
   } catch {
-    // Fallback to plain family query without explicit weight axis
+    return [];
   }
-
-  if (!css) {
-    try {
-      const fallbackRes = await fetch(
-        `${GOOGLE_FONTS_CSS_URL}?family=${encodeURIComponent(family)}&display=swap`,
-        { headers: uaHeaders, signal: AbortSignal.timeout(FONT_FETCH_TIMEOUT_MS) }
-      );
-      if (fallbackRes.ok) css = await fallbackRes.text();
-    } catch {
-      // ignore
-    }
-  }
-
   if (!css) return [];
 
-  const regex = /@font-face\s*\{([^}]+)\}/g;
-  let match: RegExpExecArray | null;
-  const fontFaces: Array<{
-    weight: string;
-    style: string;
-    url: string;
-    isLatin: boolean;
-  }> = [];
-
-  while ((match = regex.exec(css)) !== null) {
-    const block = match[1];
-    const weight = block.match(/font-weight:\s*([^;]+)/)?.[1]?.trim() || '400';
-    const style = block.match(/font-style:\s*([^;]+)/)?.[1]?.trim() || 'normal';
-    const srcMatch = block
-      .match(/src:\s*url\(([^)]+)\)/)?.[1]
-      ?.replace(/['"]/g, '')
-      .trim();
-    const isLatin = block.includes('U+0000-00FF') || !block.includes('unicode-range');
-    if (srcMatch) {
-      fontFaces.push({ weight, style, url: srcMatch, isLatin });
-    }
-  }
-
-  // Prefer Latin subsets (standard ASCII/European glyphs for certificate names)
-  const latinFaces = fontFaces.filter((f) => f.isLatin);
-  const facesToUse = latinFaces.length > 0 ? latinFaces : fontFaces;
-
-  // Group by weight so we download at most 1 woff2 per weight variant
-  const byWeight = new Map<string, (typeof facesToUse)[0]>();
-  for (const face of facesToUse) {
-    if (!byWeight.has(face.weight)) {
-      byWeight.set(face.weight, face);
-    }
-  }
-
+  const sources = fontFacesFromStylesheet(css);
+  const downloads = new Map<string, Promise<ArrayBuffer | null>>();
   const familyFontData: WorkerFontData[] = [];
-  for (const [weight, face] of byWeight.entries()) {
-    try {
-      const fontRes = await fetch(face.url, { signal: AbortSignal.timeout(FONT_FETCH_TIMEOUT_MS) });
-      if (fontRes.ok) {
-        const buffer = await fontRes.arrayBuffer();
-        familyFontData.push({
-          family,
-          buffer,
-          weight,
-          style: face.style,
+  for (const face of faces) {
+    const source = pickStylesheetFace(sources, face.weight, face.italic);
+    if (!source) continue;
+    let pending = downloads.get(source.url);
+    if (!pending) {
+      pending = fetch(source.url, { signal: AbortSignal.timeout(FONT_FETCH_TIMEOUT_MS) })
+        .then((fontRes) => (fontRes.ok ? fontRes.arrayBuffer() : null))
+        .catch((error) => {
+          console.warn(`[FontLoader] Failed to download font binary for ${family}:`, error);
+          return null;
         });
-      }
-    } catch (fetchErr) {
-      console.warn(`[FontLoader] Failed to download font binary for ${family}:`, fetchErr);
+      downloads.set(source.url, pending);
     }
+    const buffer = await pending;
+    if (!buffer) continue;
+    familyFontData.push({
+      family,
+      buffer,
+      weight: String(face.weight),
+      style: face.italic ? 'italic' : 'normal',
+    });
   }
 
-  if (familyFontData.length > 0) {
-    workerFontCache.set(family, familyFontData);
-  }
+  if (familyFontData.length > 0) workerFontCache.set(cacheKey, familyFontData);
   return familyFontData;
 }
 
@@ -216,32 +187,36 @@ async function fetchFamilyFontData(family: string): Promise<WorkerFontData[]> {
  * Downloads font binary data (WOFF2) for the given font families so they can be transferred
  * directly into Web Worker threads (OffscreenCanvas) with zero subsequent network overhead.
  */
-export async function loadFontsForWorker(fonts: Iterable<string>): Promise<WorkerFontData[]> {
-  const families = Array.from(new Set(fonts))
-    .map((f) => (f || '').replace(/['"]/g, '').trim())
-    .filter(Boolean);
+export async function loadFontsForWorker(fonts: Iterable<string | RequestedFontFace>): Promise<WorkerFontData[]> {
+  const byFamily = new Map<string, RequestedFontFace[]>();
+  for (const face of normalizeFontRequests(fonts)) {
+    const group = byFamily.get(face.family) ?? [];
+    group.push(face);
+    byFamily.set(face.family, group);
+  }
 
   const results: WorkerFontData[] = [];
   const pending: Promise<WorkerFontData[]>[] = [];
 
-  for (const family of families) {
-    const cached = workerFontCache.get(family);
+  for (const [family, faces] of byFamily) {
+    const cacheKey = googleFontStylesheetUrl(family, faces);
+    const cached = workerFontCache.get(cacheKey);
     if (cached && cached.length > 0) {
       results.push(...cached);
       continue;
     }
 
-    let inFlight = workerFontInFlight.get(family);
+    let inFlight = workerFontInFlight.get(cacheKey);
     if (!inFlight) {
-      inFlight = fetchFamilyFontData(family)
+      inFlight = fetchFamilyFontData(family, faces)
         .catch((err) => {
           console.warn(`[FontLoader] Failed to process worker font ${family}:`, err);
           return [];
         })
         .finally(() => {
-          workerFontInFlight.delete(family);
+          workerFontInFlight.delete(cacheKey);
         });
-      workerFontInFlight.set(family, inFlight);
+      workerFontInFlight.set(cacheKey, inFlight);
     }
     pending.push(inFlight);
   }
@@ -289,20 +264,20 @@ export function searchFonts(query: string, fonts: Font[]): Font[] {
 }
 
 const CURATED_FALLBACK_FONTS: Font[] = [
-  { family: 'Inter', category: 'sans-serif', variants: ['400', '500', '600', '700'], popularity: 5 },
-  { family: 'Roboto', category: 'sans-serif', variants: ['400', '500', '700'], popularity: 5 },
-  { family: 'Open Sans', category: 'sans-serif', variants: ['400', '500', '600', '700'], popularity: 5 },
-  { family: 'Lato', category: 'sans-serif', variants: ['400', '700'], popularity: 5 },
-  { family: 'Montserrat', category: 'sans-serif', variants: ['400', '500', '600', '700'], popularity: 5 },
-  { family: 'Poppins', category: 'sans-serif', variants: ['400', '500', '600', '700'], popularity: 5 },
-  { family: 'Playfair Display', category: 'serif', variants: ['400', '500', '600', '700'], popularity: 5 },
-  { family: 'Merriweather', category: 'serif', variants: ['400', '700'], popularity: 5 },
-  { family: 'Dancing Script', category: 'handwriting', variants: ['400', '500', '600', '700'], popularity: 5 },
-  { family: 'Bebas Neue', category: 'display', variants: ['400'], popularity: 5 },
-  { family: 'Roboto Mono', category: 'monospace', variants: ['400', '500', '600', '700'], popularity: 5 },
-  { family: 'Quantico', category: 'display', variants: ['400', '700'], popularity: 5 },
-  { family: 'Jura', category: 'sans-serif', variants: ['600', '700'], popularity: 5 },
-  { family: 'Quicksand', category: 'sans-serif', variants: ['600', '700'], popularity: 5 },
-  { family: 'Tomorrow', category: 'sans-serif', variants: ['500', '600', '700', '800'], popularity: 5 },
-  { family: 'Electrolize', category: 'sans-serif', variants: ['400'], popularity: 5 },
+  { family: 'Inter', category: 'sans-serif', variants: ['400', '500', '600', '700'], italicVariants: ['400', '500', '600', '700'], popularity: 5 },
+  { family: 'Roboto', category: 'sans-serif', variants: ['400', '500', '700'], italicVariants: ['400', '500', '700'], popularity: 5 },
+  { family: 'Open Sans', category: 'sans-serif', variants: ['400', '500', '600', '700'], italicVariants: ['400', '500', '600', '700'], popularity: 5 },
+  { family: 'Lato', category: 'sans-serif', variants: ['400', '700'], italicVariants: ['400', '700'], popularity: 5 },
+  { family: 'Montserrat', category: 'sans-serif', variants: ['400', '500', '600', '700'], italicVariants: ['400', '500', '600', '700'], popularity: 5 },
+  { family: 'Poppins', category: 'sans-serif', variants: ['400', '500', '600', '700'], italicVariants: ['400', '500', '600', '700'], popularity: 5 },
+  { family: 'Playfair Display', category: 'serif', variants: ['400', '500', '600', '700'], italicVariants: ['400', '500', '600', '700'], popularity: 5 },
+  { family: 'Merriweather', category: 'serif', variants: ['400', '700'], italicVariants: ['400', '700'], popularity: 5 },
+  { family: 'Dancing Script', category: 'handwriting', variants: ['400', '500', '600', '700'], italicVariants: [], popularity: 5 },
+  { family: 'Bebas Neue', category: 'display', variants: ['400'], italicVariants: [], popularity: 5 },
+  { family: 'Roboto Mono', category: 'monospace', variants: ['400', '500', '600', '700'], italicVariants: ['400', '500', '600', '700'], popularity: 5 },
+  { family: 'Quantico', category: 'display', variants: ['400', '700'], italicVariants: ['400', '700'], popularity: 5 },
+  { family: 'Jura', category: 'sans-serif', variants: ['600', '700'], italicVariants: [], popularity: 5 },
+  { family: 'Quicksand', category: 'sans-serif', variants: ['600', '700'], italicVariants: [], popularity: 5 },
+  { family: 'Tomorrow', category: 'sans-serif', variants: ['500', '600', '700', '800'], italicVariants: ['500', '600', '700', '800'], popularity: 5 },
+  { family: 'Electrolize', category: 'sans-serif', variants: ['400'], italicVariants: [], popularity: 5 },
 ];

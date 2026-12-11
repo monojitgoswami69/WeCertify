@@ -17,6 +17,7 @@ interface CustomSelectProps {
   className?: string;
   icon?: React.ElementType;
   searchable?: boolean;
+  disabled?: boolean;
 }
 
 export function CustomSelect({
@@ -27,6 +28,7 @@ export function CustomSelect({
   className,
   icon: Icon,
   searchable = false,
+  disabled = false,
 }: CustomSelectProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [search, setSearch] = useState('');
@@ -82,14 +84,19 @@ export function CustomSelect({
     <div ref={containerRef} className={clsx('relative', isOpen && 'z-50', className)}>
       <button
         type="button"
-        onClick={() => setIsOpen(!isOpen)}
+        disabled={disabled}
+        onClick={() => {
+          if (!disabled) setIsOpen(!isOpen);
+        }}
         className={clsx(
           'w-full px-3 py-2 text-sm text-left bg-white border flex items-center justify-between gap-2 transition-colors focus:outline-none',
+          disabled && 'cursor-not-allowed text-slate-400',
           isOpen
             ? dropUp
               ? 'rounded-t-none rounded-b-lg border-slate-400 border-t-slate-200 shadow-xs'
               : 'rounded-b-none rounded-t-lg border-slate-400 border-b-slate-200 shadow-xs'
-            : 'rounded-lg border-slate-200 hover:border-slate-300 focus:border-slate-400'
+            : 'rounded-lg border-slate-200 hover:border-slate-300 focus:border-slate-400',
+          disabled && 'hover:border-slate-200'
         )}
       >
         <div className="flex items-center gap-2 flex-1 truncate">
@@ -101,7 +108,7 @@ export function CustomSelect({
         <ChevronDown className={clsx('w-4 h-4 text-slate-400 transition-transform duration-150', isOpen && 'rotate-180')} />
       </button>
 
-      {isOpen && (
+      {isOpen && !disabled && (
         <div
           className={clsx(
             'absolute z-[100] left-0 right-0 bg-white shadow-xl overflow-hidden',

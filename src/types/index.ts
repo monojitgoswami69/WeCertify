@@ -16,6 +16,12 @@ export interface TextBox {
   fontSize: number;
   fontColor: string;
   fontFamily: string;
+  /** CSS weight 100–900. Missing means 400. */
+  fontWeight?: number;
+  /** Italic cut of fontWeight. Missing means roman. */
+  italic?: boolean;
+  /** Drawn under the baseline. Missing means off. Available for every family. */
+  underline?: boolean;
   hAlign: HorizontalAlign;
   vAlign: VerticalAlign;
   /** 'field' (default) prints the CSV column; 'static' prints fixed text. */
@@ -45,7 +51,10 @@ export type FontCategory = 'serif' | 'sans-serif' | 'display' | 'handwriting' | 
 export interface Font {
   family: string;
   category: FontCategory;
+  /** Available weights, such as "400" and "700". */
   variants: string[];
+  /** Weights that have an italic cut. Missing metadata means none are known. */
+  italicVariants?: string[];
   popularity: number;
 }
 
