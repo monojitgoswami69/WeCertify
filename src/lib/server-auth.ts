@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
-import jwt from 'jsonwebtoken';
 import { NextResponse } from 'next/server';
 import { env, isProduction } from './env';
+import { getAuth, getAuthSecret } from './auth';
 
 const DEV_JWT_SECRET = 'certify_dev_only_insecure_jwt_secret';
 const DEV_AUTH_PASSWORD = 'admin123';
@@ -61,103 +61,105 @@ export function getPasswordCredentials(): { email: string; password: string } | 
   return { email, password: DEV_AUTH_PASSWORD };
 }
 
-export interface SessionClaims {
-  userId: string;
-  email: string;
-  role: 'user' | 'admin';
-  name: string;
-}
-
-export function createSessionToken(claims: SessionClaims, rememberMe = true): string {
-  // 7d for "remember me": a stolen localStorage token stays dangerous for its
-  // whole life, so the long-lived window is kept deliberately short. Logout
-  // revokes server-side regardless (see users.sessions_valid_after).
-  const expiresIn = rememberMe ? '7d' : '24h';
-  return jwt.sign(
-    { userId: claims.userId, email: claims.email, role: claims.role, name: claims.name, issuedAtMs: Date.now() },
-    getJwtSecret(),
-    { expiresIn, algorithm: 'HS256' }
-  );
-}
-
 export interface VerifiedSession {
   userId: string;
-  /** Seconds since epoch when the token was issued (jwt `iat`). */
   issuedAt: number | null;
   issuedAtMs: number | null;
+  token: string;
 }
-
-/** Verifies the signature and returns the account id + issue time. Profile data is loaded from the database, not trusted from the token. */
-export function readSession(token: string): VerifiedSession | null {
-  try {
-    if (!token || typeof token !== 'string') return null;
-    const payload = jwt.verify(token.trim(), getJwtSecret(), { algorithms: ['HS256'] });
-    if (typeof payload !== 'object' || payload === null || typeof payload.userId !== 'string') return null;
-    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(payload.userId)) {
-      return null;
-    }
-    const issuedAt = typeof payload.iat === 'number' ? payload.iat : null;
-    const issuedAtMs = typeof payload.issuedAtMs === 'number' ? payload.issuedAtMs : issuedAt === null ? null : issuedAt * 1000;
-    return { userId: payload.userId, issuedAt, issuedAtMs };
-  } catch {
-    return null;
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Session transport: HttpOnly cookie (primary) + Authorization bearer
-// (legacy/compat). The cookie is HttpOnly so no script — however it got onto
-// the page — can read the token; the browser attaches it to same-origin
-// requests automatically. SameSite=Lax plus the X-Certify-Request mutation
-// guard below make cross-site request forgery impossible.
-// ---------------------------------------------------------------------------
 
 export const SESSION_COOKIE_NAME = 'certify_session';
-const SESSION_COOKIE_MAX_AGE = 7 * 24 * 60 * 60; // matches the "remember me" token life
+const SESSION_COOKIE_MAX_AGE = 7 * 24 * 60 * 60;
 
-function cookieAttributes(rememberMe: boolean): string {
-  // Secure is omitted in development: Safari rejects Secure cookies over
-  // http://localhost, and dev has no cross-network exposure to protect against.
-  const secure = isProduction() ? '; Secure' : '';
-  const maxAge = rememberMe ? `; Max-Age=${SESSION_COOKIE_MAX_AGE}` : '';
-  return `; Path=/; SameSite=Lax; HttpOnly${secure}${maxAge}`;
+function sessionCookieNames(): string[] {
+  return [SESSION_COOKIE_NAME, `__Secure-${SESSION_COOKIE_NAME}`];
 }
 
-export function appendSessionCookie(response: NextResponse, token: string, rememberMe: boolean): void {
-  response.headers.append(
-    'Set-Cookie',
-    `${SESSION_COOKIE_NAME}=${token}${cookieAttributes(rememberMe)}`
-  );
-}
-
-export function clearSessionCookie(response: NextResponse): void {
-  response.headers.append(
-    'Set-Cookie',
-    `${SESSION_COOKIE_NAME}=; Path=/; SameSite=Lax; HttpOnly; Max-Age=0`
-  );
-}
-
-function readSessionCookie(request: Request): string | null {
+function readCookie(request: Request, names: string[]): string | null {
   const raw = request.headers.get('cookie');
   if (!raw) return null;
   for (const part of raw.split(';')) {
     const eq = part.indexOf('=');
     if (eq === -1) continue;
-    if (part.slice(0, eq).trim() === SESSION_COOKIE_NAME) {
+    if (names.includes(part.slice(0, eq).trim())) {
       return part.slice(eq + 1).trim() || null;
     }
   }
   return null;
 }
 
-/** Uses the current browser session before consulting legacy bearer storage. */
-export function getSessionFromRequest(request: Request): VerifiedSession | null {
-  const cookieToken = readSessionCookie(request);
-  const browserSession = cookieToken ? readSession(cookieToken) : null;
-  if (browserSession) return browserSession;
+function readSessionCookie(request: Request): string | null {
+  return readCookie(request, sessionCookieNames());
+}
 
-  const match = request.headers.get('authorization')?.match(/^bearer\s+(\S+)$/i);
-  return match ? readSession(match[1]) : null;
+function cookieAttributes(rememberMe: boolean): string {
+  const secure = isProduction() ? '; Secure' : '';
+  const maxAge = rememberMe ? `; Max-Age=${SESSION_COOKIE_MAX_AGE}` : '';
+  return `; Path=/; SameSite=Lax; HttpOnly${secure}${maxAge}`;
+}
+
+function activeSessionCookieName(): string {
+  return isProduction() ? `__Secure-${SESSION_COOKIE_NAME}` : SESSION_COOKIE_NAME;
+}
+
+function signedSessionCookieValue(token: string): string {
+  const signature = crypto.createHmac('sha256', getAuthSecret()).update(token).digest('base64');
+  return encodeURIComponent(`${token}.${signature}`);
+}
+
+/** Creates a Better Auth session row and writes the signed HttpOnly cookie. */
+export async function appendSessionCookie(
+  response: NextResponse,
+  request: Request,
+  userId: string,
+  rememberMe: boolean
+): Promise<void> {
+  const auth = getAuth();
+  const ctx = await auth.$context;
+  const session = await ctx.internalAdapter.createSession(userId, !rememberMe, {
+    ipAddress: request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || '',
+    userAgent: request.headers.get('user-agent') || '',
+  });
+  response.headers.append(
+    'Set-Cookie',
+    `${activeSessionCookieName()}=${signedSessionCookieValue(session.token)}${cookieAttributes(rememberMe)}`
+  );
+}
+
+export function clearSessionCookie(response: NextResponse): void {
+  for (const name of sessionCookieNames()) {
+    const secure = name.startsWith('__Secure-') || isProduction() ? '; Secure' : '';
+    response.headers.append(
+      'Set-Cookie',
+      `${name}=; Path=/; SameSite=Lax; HttpOnly${secure}; Max-Age=0`
+    );
+  }
+}
+
+/** Loads the Better Auth session for this request. Profile data comes from the database. */
+export async function getSessionFromRequest(request: Request): Promise<VerifiedSession | null> {
+  if (!readSessionCookie(request) || !env.DATABASE_URL) return null;
+  try {
+    const result = await getAuth().api.getSession({ headers: request.headers });
+    if (!result?.user?.id || !result.session?.token) return null;
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(result.user.id)) {
+      return null;
+    }
+    const createdAt = result.session.createdAt ? new Date(result.session.createdAt).getTime() : null;
+    return {
+      userId: result.user.id,
+      issuedAt: createdAt === null ? null : Math.floor(createdAt / 1000),
+      issuedAtMs: createdAt,
+      token: result.session.token,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function deleteSessionsForUser(userId: string): Promise<void> {
+  const ctx = await getAuth().$context;
+  await ctx.internalAdapter.deleteUserSessions(userId);
 }
 
 /**

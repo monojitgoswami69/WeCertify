@@ -5,9 +5,8 @@ import { changedAccountResponse, clearSessionCookie } from '../../../../lib/serv
 import { getAuthenticatedUser, revokeAllSessions } from '../../../../lib/accounts';
 
 /**
- * Server-side logout: bumps `sessions_valid_after`, so every token issued
- * before this moment (including any copied out of localStorage by an XSS or
- * a shared machine) stops working immediately.
+ * Server-side logout: deletes every Better Auth session for the account and
+ * bumps `sessions_valid_after`, so copied cookies stop working immediately.
  */
 export async function POST(request: Request) {
   if (!mutationAllowed(request)) return forbiddenCsrfResponse();

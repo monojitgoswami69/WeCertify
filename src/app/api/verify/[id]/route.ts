@@ -25,7 +25,7 @@ export async function GET(
 
   const result = await resolveCertificateVerification({
     rawId: id,
-    session: getSessionFromRequest(request),
+    session: await getSessionFromRequest(request),
     requestId: requestIdOf(request),
   });
 

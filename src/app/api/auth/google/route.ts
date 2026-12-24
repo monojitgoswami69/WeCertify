@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { mutationAllowed, forbiddenCsrfResponse } from '../../../../lib/server-auth';
 import { OAuth2Client } from 'google-auth-library';
-import { createSessionToken, appendSessionCookie } from '../../../../lib/server-auth';
+import { appendSessionCookie } from '../../../../lib/server-auth';
 import { GoogleSubjectMismatch, toPublicUser, upsertGoogleUser } from '../../../../lib/accounts';
 import { checkRateLimit, getClientIp } from '../../../../lib/rate-limit';
 import { env, googleClientId } from '../../../../lib/env';
@@ -146,21 +146,12 @@ export async function POST(request: Request) {
     const user = toPublicUser(account, permissions);
     const rememberMe = body.rememberMe !== false;
     stage = 'session_creation';
-    const token = createSessionToken(
-      {
-        userId: user.userId,
-        email: user.email,
-        role: user.role,
-        name: user.name,
-      },
-      rememberMe
-    );
 
     const response = NextResponse.json({
       user,
       message: 'Google Sign-In successful',
     }, { headers });
-    appendSessionCookie(response, token, rememberMe);
+    await appendSessionCookie(response, request, user.userId, rememberMe);
     return response;
   } catch (error) {
     if (error instanceof GoogleSubjectMismatch) return NextResponse.json({ detail: 'This Google account does not match the registered organizer.' }, { status: 403, headers });

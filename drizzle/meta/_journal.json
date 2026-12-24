@@ -113,6 +113,13 @@
       "when": 1797006602806,
       "tag": "0017_accountability_and_retention",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1798053991604,
+      "tag": "0018_better_auth_sessions",
+      "breakpoints": true
     }
   ]
 }

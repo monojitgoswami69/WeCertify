@@ -60,9 +60,9 @@ An issued design and its recipient fields are frozen. Later edits to a template,
 
 ## Accounts and access
 
-Sign-in is Google, plus a password path only for `ADMIN_EMAIL`. The first verified Google login binds the stable provider subject to the account; reusing its mailbox with a different subject cannot open it. Sign-in returns the profile and an HttpOnly `certify_session` cookie. A valid cookie takes precedence over a legacy bearer token. Logout waits for server confirmation and bumps `users.sessions_valid_after`. A change of account cancels account-bound requests, clears private state and remounts Studio.
+Sign-in is Google, plus a password path only for `ADMIN_EMAIL`. Better Auth stores the browser session in Postgres (`session`, `account`, `verification`) and keeps `users.id` as a UUID. The first verified Google login binds the stable provider subject to the account; reusing its mailbox with a different subject cannot open it. Sign-in returns the profile and an HttpOnly `certify_session` cookie. Logout waits for server confirmation, deletes the account's Better Auth sessions, and bumps `users.sessions_valid_after`. A change of account cancels account-bound requests, clears private state and remounts Studio.
 
-Cookie mutations require `X-Certify-Request: 1`; legacy bearer-only clients and the bound Google OAuth redirect have separate handling. Browser workspace requests also send `X-Certify-Account` so a stale tab cannot save under a different signed-in identity.
+Cookie mutations require `X-Certify-Request: 1`. The bound Google OAuth redirect for Gmail sending is a separate flow and does not use the login session tables. Browser workspace requests also send `X-Certify-Account` so a stale tab cannot save under a different signed-in identity.
 
 `platform_access` is the allowlist. Roles are `user`, `admin`, and `super_admin`. `ADMIN_EMAIL` is the super admin. Other people cannot sign in until an admin grants the address, and they cannot issue until issuance is turned on. Admin analytics are aggregates only. Do not add recipient PII to admin views.
 
@@ -145,7 +145,7 @@ Mailtrap settings belong on the worker only: `MAILTRAP_API_TOKEN`, `MAILTRAP_FRO
 
 Schema changes go through Drizzle. Edit `src/db/schema.ts`, run `npm run db:generate -- --name=<change>`, review the SQL, and commit the migration with its snapshot. Apply with `npm run db:migrate` against the intended database. The journal in `drizzle/meta/_journal.json` is the order. Do not hand-edit applied history.
 
-Important tables: `users`, `platform_access`, `certificates`, `events` (frozen `issued_design`), `registration_batches`, `templates`, `template_versions`, `workspace_drafts`, `google_credentials` (legacy browser Gmail tokens), `mail_batches`, `mail_batch_items`, `mail_batch_oauth_handoffs`, `platform_notices`, `moderation_audit`, `request_windows`.
+Important tables: `users`, `session`, `account`, `verification`, `platform_access`, `certificates`, `events` (frozen `issued_design`), `registration_batches`, `templates`, `template_versions`, `workspace_drafts`, `google_credentials` (legacy browser Gmail tokens), `mail_batches`, `mail_batch_items`, `mail_batch_oauth_handoffs`, `platform_notices`, `moderation_audit`, `request_windows`.
 
 Offboard through the allowlist. Deleting an organizer’s database user cascades to issued records and is not an offboarding procedure. Before restoring dispatch, reconcile access removals and mail accepted after the snapshot time. An expired issued record remains `status: 'valid', expired: true` in the API; static files do not have a public verification record.
 
@@ -169,7 +169,7 @@ CORS on the bucket must allow the app origins to send `Content-Type` and `If-Non
 
 ## Environment
 
-App (`.env`, Vercel): Google client id and secret, `JWT_SECRET` (at least 32 characters in production), `ADMIN_EMAIL`, optional `AUTH_PASSWORD`, pooled `DATABASE_URL`, `NEXT_PUBLIC_APP_URL`, R2, `WECERTIFY_WORKER_API_KEY` when background mail or a worker route is on, `ENABLE_BACKGROUND_MAIL_WORKER`, `WORKER_URL` (origin only), optional `GMAIL_TOKEN_ENCRYPTION_KEY`. `AUTH_USERNAME` is unused. Do not add it back.
+App (`.env`, Vercel): Google client id and secret, `JWT_SECRET` (at least 32 characters in production), optional `BETTER_AUTH_SECRET`, `ADMIN_EMAIL`, optional `AUTH_PASSWORD`, pooled `DATABASE_URL`, `NEXT_PUBLIC_APP_URL`, R2, `WECERTIFY_WORKER_API_KEY` when background mail or a worker route is on, `ENABLE_BACKGROUND_MAIL_WORKER`, `WORKER_URL` (origin only), optional `GMAIL_TOKEN_ENCRYPTION_KEY`. `AUTH_USERNAME` is unused. Do not add it back.
 
 Worker (the process environment, `worker/.env` locally): `WORKER_DATABASE_URL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `WECERTIFY_WORKER_API_KEY`, Mailtrap, `NEXT_PUBLIC_APP_URL`, `R2_PUBLIC_BASE_URL`, optional R2 read keys, `WORKER_PORT` (0 leaves the listener off), and the tuning variables above. The worker id is the host name, the pid, and a random suffix, unless `WORKER_ID` is set. `npm run dev` and `npm start` in `worker/` load `worker/.env`. The Docker image reads only the process environment. Worker TypeScript paths point shared imports at `worker/node_modules`, so the image compiles without installing the Next.js app. When a shared module needs another package the worker already depends on, add that path.
 

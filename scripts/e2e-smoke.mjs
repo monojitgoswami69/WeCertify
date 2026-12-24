@@ -4,7 +4,7 @@
  * ambiguous-name rejection + logout revocation, then cleans up.
  * Run: node scripts/e2e-smoke.mjs [port]
  */
-import { createCipheriv, createHash, randomBytes, randomUUID } from 'node:crypto';
+import { createCipheriv, createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -27,7 +27,14 @@ const BASE = `http://${ISOLATED ? '127.0.0.1' : 'localhost'}:${PORT}`;
 
 const { neon } = await import('@neondatabase/serverless');
 const sql = neon(process.env.DATABASE_URL);
-const jwt = (await import('jsonwebtoken')).default;
+const SESSION_COOKIE = process.env.NODE_ENV === 'production' ? '__Secure-certify_session' : 'certify_session';
+
+async function issueSessionCookie(userId) {
+  const token = randomBytes(32).toString('hex');
+  await sql`INSERT INTO session (user_id, token, expires_at) VALUES (${userId}, ${token}, now() + interval '1 hour')`;
+  const signature = createHmac('sha256', process.env.JWT_SECRET).update(token).digest('base64');
+  return `${SESSION_COOKIE}=${encodeURIComponent(`${token}.${signature}`)}`;
+}
 
 const TEST_EMAIL = `audit-smoke-${Date.now()}@example.com`;
 const EVENT = 'ZZ Audit Smoke Test';
@@ -63,16 +70,15 @@ await sql`INSERT INTO users (email, name, role) VALUES (${TEST_EMAIL}, 'Audit Sm
           ON CONFLICT (email) DO NOTHING`;
 const [user] = await sql`SELECT id FROM users WHERE email = ${TEST_EMAIL}`;
 await sql`INSERT INTO platform_access (email) VALUES (${TEST_EMAIL})`;
-const token = jwt.sign({ userId: user.id, email: TEST_EMAIL, role: 'user', name: 'Audit Smoke' },
-  process.env.JWT_SECRET, { expiresIn: '1h', algorithm: 'HS256' });
+const sessionCookie = await issueSessionCookie(user.id);
 const auth = {
-  Authorization: `Bearer ${token}`,
+  Cookie: sessionCookie,
   'Content-Type': 'application/json',
   'X-Certify-Request': '1',
 };
-// Cookie-only credential (no Authorization header) — the new default browser path.
+// Cookie-only credential — the browser path.
 const cookieAuth = {
-  Cookie: `certify_session=${token}`,
+  Cookie: sessionCookie,
   'Content-Type': 'application/json',
   'X-Certify-Request': '1',
 };
@@ -104,7 +110,7 @@ try {
   check('login without CSRF header rejected (403)', loginNoCsrf.status === 403, `status=${loginNoCsrf.status}`);
   const cookieNoCsrf = await fetch(`${BASE}/api/certificates/register`, {
     method: 'POST',
-    headers: { Cookie: `certify_session=${token}`, 'Content-Type': 'application/json' },
+    headers: { Cookie: sessionCookie, 'Content-Type': 'application/json' },
     body: JSON.stringify({ certificates: [{ recipientName: 'X' }] }),
   });
   check('cookie session without CSRF header rejected (403)', cookieNoCsrf.status === 403,
@@ -126,7 +132,7 @@ try {
     (await fetch(`${BASE}/api/mail-batches`)).status === 401);
   const batchNoCsrf = await fetch(`${BASE}/api/mail-batches`, {
     method: 'POST',
-    headers: { Cookie: `certify_session=${token}`, 'Content-Type': 'application/json' },
+    headers: { Cookie: sessionCookie, 'Content-Type': 'application/json' },
     body: JSON.stringify({ eventId: EVENT_ID }),
   });
   check('cookie mail-batches POST without CSRF rejected (403)', batchNoCsrf.status === 403,
@@ -399,7 +405,7 @@ try {
   const versionsPath = `${templatePath}/${saved.id}/versions`;
   const { versions } = await (await fetch(versionsPath, { headers: cookieAuth })).json();
   const restore = { method: 'POST', body: JSON.stringify({ versionId: versions?.[0]?.id }) };
-  const cookieWithoutMarker = { Cookie: `certify_session=${token}`, 'Content-Type': 'application/json' };
+  const cookieWithoutMarker = { Cookie: sessionCookie, 'Content-Type': 'application/json' };
   const blockedRestore = await fetch(versionsPath, { ...restore, headers: cookieWithoutMarker });
   check('cookie template restore requires a mutation marker (403)', blockedRestore.status === 403);
   const restored = await fetch(versionsPath, { ...restore, headers: cookieAuth });
@@ -478,7 +484,7 @@ try {
       form.set('pdf', new Blob(['%PDF-1.4 fixture']), 'certificate.pdf');
       if (resendVersion) form.set('resend_version', resendVersion);
       return fetch(`${BASE}/api/send-email-v2`, {
-        method: 'POST', headers: { Authorization: auth.Authorization, 'X-Certify-Request': '1' },
+        method: 'POST', headers: { Cookie: auth.Cookie, 'X-Certify-Request': '1' },
         body: form,
       });
     };
@@ -638,9 +644,7 @@ try {
   if (ADMIN_FIXTURE) {
     const [rootUser] = await sql`INSERT INTO users (email, name, role) VALUES (${ADMIN_FIXTURE}, 'Smoke Root', 'admin')
                                RETURNING id`;
-    const rootToken = jwt.sign({ userId: rootUser.id, issuedAtMs: Date.now() }, process.env.JWT_SECRET,
-      { expiresIn: '1h', algorithm: 'HS256' });
-    const rootAuth = { ...cookieAuth, Cookie: `certify_session=${rootToken}` };
+    const rootAuth = { ...cookieAuth, Cookie: await issueSessionCookie(rootUser.id) };
     check('configured super admin session exposes the super_admin platform role',
       (await verifyProfile(rootAuth))?.platformRole === 'super_admin');
     check('superadmin starts without issuance', (await verifyProfile(rootAuth))?.canIssueCertificates === false);
@@ -690,9 +694,7 @@ try {
     check('mail limit bounds are validated', invalidLimits.status === 400);
   }
   const [invitedUser] = await sql`INSERT INTO users (email, name) VALUES (${INVITED_EMAIL}, 'Smoke Invite') RETURNING id`;
-  const invitedToken = jwt.sign({ userId: invitedUser.id, issuedAtMs: Date.now() }, process.env.JWT_SECRET,
-    { expiresIn: '1h', algorithm: 'HS256' });
-  const inviteAuth = { ...cookieAuth, Cookie: `certify_session=${invitedToken}` };
+  const inviteAuth = { ...cookieAuth, Cookie: await issueSessionCookie(invitedUser.id) };
   const verifyInvite = () => fetch(`${BASE}/api/auth/verify`, { headers: inviteAuth });
   check('allowlisted invite can use an authenticated endpoint', (await verifyInvite()).status === 200);
   check('delegated admin can grant issuance to a regular user',
@@ -865,7 +867,7 @@ try {
   check('logout clears the session cookie', /certify_session=.*Max-Age=0/.test(setCookie),
     `set-cookie=${setCookie.slice(0, 80)}`);
   const verifyAfter = await fetch(`${BASE}/api/auth/verify`, { headers: auth });
-  check('token invalid after logout (401)', verifyAfter.status === 401, `status=${verifyAfter.status}`);
+  check('session invalid after logout (401)', verifyAfter.status === 401, `status=${verifyAfter.status}`);
   const verifyCookieAfter = await fetch(`${BASE}/api/auth/verify`, { headers: cookieAuth });
   check('cookie session invalid after logout (401)', verifyCookieAfter.status === 401,
     `status=${verifyCookieAfter.status}`);

@@ -10,7 +10,6 @@ import {
 } from 'lucide-react';
 import { ConfettiCanvas } from '@/components/verify/ConfettiCanvas';
 import { CertificatePreview, type CertificateAssetSpec } from '@/components/verify/CertificatePreview';
-import { getAuthToken } from '@/lib/api-client';
 
 type VerifyResponse =
   | {
@@ -54,21 +53,19 @@ function fetchAssetSpec(encodedId: string): Promise<CertificateAssetSpec | null>
 
 function loadVerifyBatch(
   id: string,
-  token: string | null,
   forceRefresh: boolean
 ): InFlightVerifyBatch {
-  const key = `${id}|${token ? 'auth' : 'anon'}`;
+  const key = id;
   if (!forceRefresh) {
     const existing = inFlightVerifyBatches.get(key);
     if (existing) return existing;
   }
 
   const encodedId = encodeURIComponent(id);
-  const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
 
   // Start status + render spec fetches together for valid IDs, deduplicated
   // across React StrictMode remounts so dev never fires duplicate DB queries.
-  const verifyPromise = fetch(`/api/verify/${encodedId}`, { headers })
+  const verifyPromise = fetch(`/api/verify/${encodedId}`, { credentials: 'same-origin' })
     .then(async (res) => (await res.json().catch(() => ({ status: 'error' }))) as VerifyResponse)
     .catch(() => ({ status: 'error' }) as VerifyResponse);
 
@@ -111,7 +108,7 @@ export function VerifyClient({
     let cancelled = false;
     const isStale = () => cancelled || requestSeq !== requestSeqRef.current;
 
-    const { verifyPromise, assetPromise } = loadVerifyBatch(id, getAuthToken(), forceRefresh);
+    const { verifyPromise, assetPromise } = loadVerifyBatch(id, forceRefresh);
     setPrefetchedAsset(assetPromise);
 
     verifyPromise?.then((data) => {
@@ -124,8 +121,7 @@ export function VerifyClient({
   };
 
   useEffect(() => {
-    const token = getAuthToken();
-    if (initialResult && initialResult.status !== 'error' && !token) {
+    if (initialResult && initialResult.status !== 'error') {
       return;
     }
 

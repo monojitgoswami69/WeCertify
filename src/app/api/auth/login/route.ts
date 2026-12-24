@@ -3,7 +3,6 @@ import { NextResponse } from 'next/server';
 import { mutationAllowed, forbiddenCsrfResponse } from '../../../../lib/server-auth';
 import { createHash, timingSafeEqual } from 'crypto';
 import {
-  createSessionToken,
   getPasswordCredentials,
   appendSessionCookie,
 } from '../../../../lib/server-auth';
@@ -61,12 +60,8 @@ export async function POST(request: Request) {
     if (!permissions) throw new Error('Superadmin permissions are unavailable');
     const user = toPublicUser(account, permissions);
     const rememberMe = Boolean(body.rememberMe ?? true);
-    const token = createSessionToken(
-      { userId: user.userId, email: user.email, role: user.role, name: user.name },
-      rememberMe
-    );
     const response = NextResponse.json({ user, message: 'Login successful' });
-    appendSessionCookie(response, token, rememberMe);
+    await appendSessionCookie(response, request, user.userId, rememberMe);
     return response;
   } catch (error) {
     log.warn('auth', 'Sign-in failed', { requestId: requestIdOf(request) }, error);

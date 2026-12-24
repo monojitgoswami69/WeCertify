@@ -35,7 +35,7 @@ Keep the **worker**, the **app**, and **Google OAuth** secrets strictly scoped:
 |---|:---:|:---:|---|
 | `DATABASE_URL` | **Required** | — | App role connection (`neondb_owner` or pooled app role). |
 | `WORKER_DATABASE_URL` | — | **Required** | Dedicated least-privilege `certify_worker` role (`worker/sql/create-worker-role.sql`). |
-| `JWT_SECRET` | **Required** | **Never** | Cookie session signing/verification on Vercel. |
+| `JWT_SECRET` | **Required** | **Never** | Better Auth session cookies and HMAC asset URLs on Vercel. |
 | `GMAIL_TOKEN_ENCRYPTION_KEY` | Optional | **Never** | Only used by the legacy browser `google_credentials` store. |
 | `WECERTIFY_WORKER_API_KEY` | **Required** | **Required** | Private listener bearer, tracking-ticket and OAuth binding signature key. Also the handoff encryption key unless a separate key is configured. |
 | `ENABLE_BACKGROUND_MAIL_WORKER` | **Required (`true`)** | — | Explicit rollout gate activating background delivery UI & `/api/mail-batches`. |

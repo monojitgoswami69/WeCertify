@@ -7,7 +7,7 @@ import pg from 'pg';
 export const snapshotTables = {
   users: {
     key: 'email',
-    columns: 'id email name issued_by_name picture role google_subject sessions_valid_after created_at updated_at',
+    columns: 'id email name issued_by_name picture role google_subject email_verified sessions_valid_after created_at updated_at',
   },
   events: {
     key: 'id',

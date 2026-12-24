@@ -36,13 +36,14 @@
     "generate:benchmark": "node scripts/generate-benchmark-csv.mjs"
   },
   "dependencies": {
+    "@better-auth/drizzle-adapter": "^1.7.31",
     "@neondatabase/serverless": "^1.2.2",
     "@react-oauth/google": "^0.13.5",
+    "better-auth": "^1.7.31",
     "client-zip": "^2.6.0",
     "clsx": "^2.1.1",
     "drizzle-orm": "^0.45.4",
     "google-auth-library": "^11.3.4",
-    "jsonwebtoken": "^9.0.3",
     "jspdf": "^4.2.1",
     "lucide-react": "^1.88.0",
     "next": "^16.5.1",
@@ -57,7 +58,6 @@
   "devDependencies": {
     "@electric-sql/pglite": "0.6.0",
     "@tailwindcss/postcss": "^4.3.3",
-    "@types/jsonwebtoken": "^9.0.10",
     "@types/node": "^24.10.1",
     "@types/nodemailer": "^8.0.2",
     "@types/qrcode": "^1.5.6",

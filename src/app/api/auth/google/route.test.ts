@@ -22,9 +22,9 @@ vi.mock('../../../../lib/env', () => ({
 vi.mock('../../../../lib/server-auth', () => ({
   mutationAllowed: () => true,
   forbiddenCsrfResponse: () => new Response(null, { status: 403 }),
-  createSessionToken: makeSession,
-  appendSessionCookie: (response: Response, token: string) => {
-    response.headers.set('Set-Cookie', `certify_session=${token}; HttpOnly`);
+  appendSessionCookie: async (response: Response) => {
+    makeSession();
+    response.headers.set('Set-Cookie', 'certify_session=session; HttpOnly');
   },
 }));
 vi.mock('../../../../lib/platform-access', () => ({

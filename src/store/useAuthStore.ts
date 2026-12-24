@@ -6,7 +6,7 @@
 import { create } from 'zustand';
 import { useAppStore } from './useAppStore';
 import { useHistoryStore } from './useHistoryStore';
-import { apiFetch, bindApiAccount, getAuthToken } from '../lib/api-client';
+import { apiFetch, bindApiAccount } from '../lib/api-client';
 import type { PlatformRole } from '../lib/access-role';
 
 const API_BASE = '/api';
@@ -156,10 +156,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     const revision = authRevision;
     inFlightVerifyPromise = (async () => {
       try {
-        const token = getAuthToken();
         const response = await fetch(`${API_BASE}/auth/verify`, {
           credentials: 'same-origin',
-          headers: token ? { Authorization: `Bearer ${token}` } : {},
         });
         if (revision !== authRevision) return get().isAuthenticated;
         if (response.status === 401 || response.status === 403) {

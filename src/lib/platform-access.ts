@@ -109,6 +109,8 @@ export async function removeFromPlatformAccess(email: string, callerRole: Platfo
     ), revoked AS (
       UPDATE users SET sessions_valid_after = clock_timestamp(), updated_at = now()
       FROM removed WHERE users.email = removed.email RETURNING users.id
+    ), dropped AS (
+      DELETE FROM "session" WHERE user_id IN (SELECT id FROM revoked)
     )
     SELECT EXISTS (SELECT 1 FROM removed) AS removed
   `)]);

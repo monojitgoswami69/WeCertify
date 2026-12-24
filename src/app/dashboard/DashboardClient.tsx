@@ -29,11 +29,11 @@ import { useAuthStore } from '../../store/useAuthStore';
 import { canManageAccess } from '../../lib/access-role';
 import { useAppStore } from '../../store/useAppStore';
 import { useHistoryStore } from '../../store/useHistoryStore';
-import { downloadBlob, sanitizeFilename } from '../../lib/utils';
+import { downloadBlob } from '../../lib/utils';
 import { WeCertifyHeader } from '../../components/account/WeCertifyHeader';
 import { MailQueueBanner } from '../../components/account/MailQueueBanner';
 import { IssuerWorkspace } from '../../components/account/IssuerWorkspace';
-import { apiFetch, fetchEventDesign, fetchEventParticipants, getAuthToken } from '../../lib/api-client';
+import { apiFetch, fetchEventDesign, fetchEventParticipants } from '../../lib/api-client';
 import { emailIssuedCertificate, renderIssuedPdf } from '../../lib/issued-certificate';
 import { buildVerifyUrlFor } from '../../lib/verification-links';
 import { EventRecipients } from './EventRecipients';
@@ -368,12 +368,10 @@ function DashboardContent() {
   const handleExportEventCsv = async () => {
     if (!detailedEventSummary?.eventId) return;
     const url = `/api/dashboard?eventId=${detailedEventSummary.eventId}&export=csv`;
-    if (!getAuthToken()) { const link = document.createElement('a'); link.href = url; link.download = ''; link.click(); return; }
-    try {
-      const response = await apiFetch(url);
-      if (!response.ok) throw new Error();
-      downloadBlob(await response.blob(), `event_${sanitizeFilename(detailedEventSummary.eventName)}.csv`);
-    } catch { setCertificateNotice({ text: 'Could not export the roster.', error: true }); }
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = '';
+    link.click();
   };
 
   // Fresh Studio entry: Reset state completely so no stale session lingers

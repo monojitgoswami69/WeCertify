@@ -18,6 +18,7 @@ const envSchema = z.object({
   // Core infrastructure
   DATABASE_URL: z.string().min(1).optional(),
   JWT_SECRET: z.string().optional(),
+  BETTER_AUTH_SECRET: z.string().optional(),
   ADMIN_EMAIL: z.string().trim().toLowerCase().pipe(z.string().email()).optional(),
   AUTH_PASSWORD: z.string().optional(),
 

@@ -1,7 +1,7 @@
 import { eq, isNull, or } from 'drizzle-orm';
 import { db } from './db';
 import { users, type UserRow } from '../db/schema';
-import { getSessionFromRequest, isAdminEmail, type VerifiedSession } from './server-auth';
+import { deleteSessionsForUser, getSessionFromRequest, isAdminEmail, type VerifiedSession } from './server-auth';
 import { env } from './env';
 import { getPlatformPermissions } from './platform-access';
 import type { PlatformPermissions } from './access-role';
@@ -82,17 +82,17 @@ export async function getAuthenticatedUserFromSession(
  * a logout that bumped `sessions_valid_after` past the token's issue time).
  */
 export async function getAuthenticatedUser(request: Request): Promise<PublicUser | null> {
-  return getAuthenticatedUserFromSession(getSessionFromRequest(request));
+  return getAuthenticatedUserFromSession(await getSessionFromRequest(request));
 }
 
 /**
- * Invalidates every session token issued before now for the account
- * ("log out everywhere"). Returns false when the caller was not signed in.
+ * Invalidates every session for the account ("log out everywhere").
+ * Returns false when the caller was not signed in.
  */
 export async function revokeAllSessions(request: Request): Promise<boolean> {
-  const session = getSessionFromRequest(request);
+  const session = await getSessionFromRequest(request);
   if (!session || !env.DATABASE_URL) return false;
-  // The revoking token itself is also invalidated; the client drops it right after.
+  await deleteSessionsForUser(session.userId);
   await db
     .update(users)
     .set({ sessionsValidAfter: new Date(), updatedAt: new Date() })
@@ -113,7 +113,7 @@ export async function ensureAdminUser(): Promise<UserRow> {
   // makes exactly one INSERT win, so re-select instead of erroring.
   await db
     .insert(users)
-    .values({ email, name, issuedByName: name, role: 'admin' })
+    .values({ email, name, issuedByName: name, role: 'admin', emailVerified: true })
     .onConflictDoNothing({ target: users.email });
   const [row] = await db.select().from(users).where(eq(users.email, email)).limit(1);
   if (row) return syncRole(row);
@@ -133,17 +133,18 @@ export async function upsertGoogleUser(identity: {
   const email = identity.email.trim().toLowerCase();
   const name = (identity.name || displayNameFromEmail(email)).trim().slice(0, 120);
   const picture = safePictureUrl(identity.picture);
-const role = isAdminEmail(email) ? 'admin' : 'user';
+  const role = isAdminEmail(email) ? 'admin' : 'user';
 
   const [row] = await db
     .insert(users)
-    .values({ email, name, issuedByName: name, picture, role, googleSubject: identity.subject })
+    .values({ email, name, issuedByName: name, picture, role, googleSubject: identity.subject, emailVerified: true })
     .onConflictDoUpdate({
       target: users.email,
       set: {
         googleSubject: identity.subject,
         picture,
         role,
+        emailVerified: true,
         updatedAt: new Date(),
       },
       setWhere: or(isNull(users.googleSubject), eq(users.googleSubject, identity.subject)),

@@ -1,9 +1,9 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { cookies, headers } from 'next/headers';
+import { headers } from 'next/headers';
 import { preconnect, preload } from 'react-dom';
 import { VerifyClient } from './VerifyClient';
-import { SESSION_COOKIE_NAME, readSession } from '@/lib/server-auth';
+import { getSessionFromRequest } from '@/lib/server-auth';
 import { checkVerificationRateLimit, resolveCertificateVerification } from '@/lib/verify-service';
 import { env } from '@/lib/env';
 
@@ -21,9 +21,10 @@ export default async function VerifyPage({
   preconnect('https://fonts.googleapis.com');
   preconnect('https://fonts.gstatic.com', { crossOrigin: 'anonymous' });
 
-  const [{ id }, cookieStore, requestHeaders] = await Promise.all([params, cookies(), headers()]);
-  const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
-  const session = token ? readSession(token) : null;
+  const [{ id }, requestHeaders] = await Promise.all([params, headers()]);
+  const session = await getSessionFromRequest(new Request('https://wecertify.local/verify', {
+    headers: requestHeaders,
+  }));
   const rate = checkVerificationRateLimit(requestHeaders);
   const { payload: initialResult, previewImageUrl } = rate.allowed
     ? await resolveCertificateVerification({ rawId: id, session, includePreview: true })

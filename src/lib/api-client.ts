@@ -12,20 +12,6 @@ const API_BASE = '/api';
 const MAIL_SETUP_TIMEOUT_MS = 30_000;
 const MAIL_SUBMIT_TIMEOUT_MS = 120_000;
 
-/** The single source of truth for reading the session token client-side. */
-export function getAuthToken(): string | null {
-  if (typeof window === 'undefined') return null;
-  try {
-    return localStorage.getItem('certify_auth_token') || sessionStorage.getItem('certify_session_token');
-  } catch {
-    return null;
-  }
-}
-
-function getAuthHeader(): Record<string, string> {
-  const token = getAuthToken();
-  return token ? { Authorization: `Bearer ${token}` } : {};
-}
 
 /**
  * Custom header required on every request the browser makes. The session is
@@ -45,7 +31,7 @@ export function bindApiAccount(userId: string | null) {
 
 /** Browser requests use the session cookie and support legacy bearer sessions. */
 export async function apiFetch(path: string, init: RequestInit = {}): Promise<Response> {
-  const headers = new Headers({ ...CSRF_HEADERS, ...getAuthHeader() });
+  const headers = new Headers(CSRF_HEADERS);
   if (activeAccount) headers.set('X-Certify-Account', activeAccount);
   new Headers(init.headers).forEach((value, name) => headers.set(name, value));
   const signal = init.signal ? AbortSignal.any([init.signal, accountRequests.signal]) : accountRequests.signal;

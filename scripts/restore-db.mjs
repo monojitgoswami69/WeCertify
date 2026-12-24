@@ -43,7 +43,10 @@ function restoreRecord(table,spec,row) {
     else if (Object.hasOwn(row,camel)) record[col]=row[camel];
   }
   if (!record[spec.key]) throw new SnapshotInputError(`Missing ${spec.key} in ${table}`);
-  if (table === 'users') record.sessions_valid_after = new Date().toISOString();
+  if (table === 'users') {
+    record.sessions_valid_after = new Date().toISOString();
+    if (record.email_verified == null) record.email_verified = Boolean(record.google_subject) || record.role === 'admin';
+  }
   if (table === 'certificates') {
     const uncertainHistory = record.mail_status === 'sending' || record.mail_status === 'unknown';
     if (record.mail_status == null || ['pending','sending','failed'].includes(record.mail_status)) {
