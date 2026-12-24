@@ -191,7 +191,7 @@ function AdminConsole() {
               )}
               {unavailable && loading && <p role="status" className="text-stone-700">Loading {tab === 'access' ? 'accounts' : 'activity'}…</p>}
               {access && (
-                <div hidden={tab !== 'access'}>
+                <div hidden={tab !== 'access'} className={tab === 'access' ? 'animate-smooth-fade' : undefined}>
                   <AccessManagement
                     access={access}
                     callerRole={callerRole}

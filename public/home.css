@@ -1,7 +1,9 @@
 * { box-sizing: border-box; }
 body { margin: 0; color: var(--ink); font: 16px/1.5 var(--ui); letter-spacing: -.02em; }
 a { color: inherit; text-decoration: none; }
-a:focus-visible { outline: 3px solid var(--accent); outline-offset: 4px; }
+@media (forced-colors: none) {
+  a:focus-visible { outline: none; text-decoration: underline; text-underline-offset: 0.2em; }
+}
 .wrap { width: min(1104px, 90%); margin-inline: auto; }
 header { border-bottom: 1px solid var(--line); }
 header div, footer, nav, .brand, .action { display: flex; align-items: center; gap: 10px; }
@@ -49,4 +51,9 @@ nav a:hover { color: var(--accent-hover); text-decoration: underline; }
   article img { grid-row: span 2; width: 100%; object-fit: contain; margin: 2px 0 0; }
   article p { margin-top: 5px; font-size: 15px; max-width: none; }
   h2 { font-size: 22px; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  a { transition: color 150ms, background-color 150ms, translate 150ms; }
+  .action:active { translate: 0 1px; }
 }

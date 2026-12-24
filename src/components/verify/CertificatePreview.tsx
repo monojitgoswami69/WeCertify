@@ -1,5 +1,6 @@
 'use client';
 import { dialogFocus } from '../ui/dialog-focus';
+import { Presence } from '../ui/Presence';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronDown, Download, FileText, Image as ImageIcon, Loader2, X } from 'lucide-react';
@@ -346,55 +347,59 @@ export function CertificatePreview({
             )}
           </button>
 
-          {menuOpen && (
-            <div className="absolute z-20 mt-1.5 w-full rounded-md border border-app-border bg-white overflow-hidden">
-              {(
-                [
-                  { format: 'pdf' as const, label: 'Download as PDF', Icon: FileText },
-                  { format: 'jpg' as const, label: 'Download as JPG', Icon: ImageIcon },
-                  { format: 'png' as const, label: 'Download as PNG', Icon: ImageIcon },
-                ]
-              ).map(({ format, label, Icon }) => (
-                <button
-                  key={format}
-                  type="button"
-                  onClick={() => handleDownload(format)}
-                  className="w-full flex items-center gap-2.5 px-4 py-2.5 text-sm font-semibold text-stone-700 hover:bg-stone-50 transition-colors cursor-pointer"
-                >
-                  <Icon className="w-4 h-4 text-stone-400" />
-                  {label}
-                </button>
-              ))}
-            </div>
-          )}
+          <Presence>
+            {menuOpen && (
+              <div className="ui-popover absolute z-20 mt-1.5 w-full rounded-md border border-app-border bg-white overflow-hidden">
+                {(
+                  [
+                    { format: 'pdf' as const, label: 'Download as PDF', Icon: FileText },
+                    { format: 'jpg' as const, label: 'Download as JPG', Icon: ImageIcon },
+                    { format: 'png' as const, label: 'Download as PNG', Icon: ImageIcon },
+                  ]
+                ).map(({ format, label, Icon }) => (
+                  <button
+                    key={format}
+                    type="button"
+                    onClick={() => handleDownload(format)}
+                    className="w-full flex items-center gap-2.5 px-4 py-2.5 text-sm font-semibold text-stone-700 hover:bg-stone-50 transition-colors cursor-pointer"
+                  >
+                    <Icon className="w-4 h-4 text-stone-400" />
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </Presence>
         </div>
       )}
 
       {/* Full-size lightbox */}
-      {lightboxOpen && previewUrl && (
-        <div
-          className="fixed inset-0 z-50 bg-stone-950/80 backdrop-blur-xs flex items-center justify-center p-4 sm:p-8 animate-fade-in cursor-zoom-out"
-          onClick={() => setLightboxOpen(false)}
-          role="dialog"
-          ref={dialogFocus}
-          aria-modal="true"
-          aria-label="Certificate full preview"
-        >
-          <button
-            type="button"
-            className="absolute top-4 right-4 p-2 rounded-full bg-white/10 hover:bg-white/20 text-white transition-colors cursor-pointer"
-            aria-label="Close preview"
+      <Presence>
+        {lightboxOpen && previewUrl && (
+          <div
+            className="ui-overlay fixed inset-0 z-50 bg-stone-950/80 backdrop-blur-xs flex items-center justify-center p-4 sm:p-8 cursor-zoom-out"
+            onClick={() => setLightboxOpen(false)}
+            role="dialog"
+            ref={dialogFocus}
+            aria-modal="true"
+            aria-label="Certificate full preview"
           >
-            <X className="w-5 h-5" />
-          </button>
-          <img
-            src={previewUrl}
-            alt={`Certificate for ${recipientName}`}
-            className="max-w-full max-h-full w-auto h-auto rounded-lg shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          />
-        </div>
-      )}
+            <button
+              type="button"
+              className="absolute top-4 right-4 p-2 rounded-full bg-white/10 hover:bg-white/20 text-white transition-colors cursor-pointer"
+              aria-label="Close preview"
+            >
+              <X className="w-5 h-5" />
+            </button>
+            <img
+              src={previewUrl}
+              alt={`Certificate for ${recipientName}`}
+              className="ui-dialog max-w-full max-h-full w-auto h-auto"
+              onClick={(e) => e.stopPropagation()}
+            />
+          </div>
+        )}
+      </Presence>
     </div>
   );
 }

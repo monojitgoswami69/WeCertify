@@ -1,5 +1,6 @@
 'use client';
 import { dialogFocus } from '../ui/dialog-focus';
+import { Presence } from '../ui/Presence';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { X, ChevronLeft, ChevronRight, Loader2, Eye } from 'lucide-react';
@@ -157,87 +158,89 @@ export function SpotCheckButton({ disabled }: { disabled?: boolean }) {
         Spot-check certificates
       </button>
 
-      {open && (
-        <div
-          className="fixed inset-0 z-50 bg-stone-950/70 backdrop-blur-xs flex items-center justify-center p-4 animate-fade-in"
-          onClick={() => setOpen(false)}
-          role="dialog"
-          ref={dialogFocus}
-          aria-modal="true"
-          aria-label="Spot-check certificates"
-        >
+      <Presence>
+        {open && (
           <div
-            className="bg-[#FBFAF5] rounded-2xl border border-stone-200 shadow-2xl w-full max-w-4xl max-h-[92vh] flex flex-col overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
+            className="ui-overlay fixed inset-0 z-50 bg-stone-950/70 backdrop-blur-xs flex items-center justify-center p-4"
+            onClick={() => setOpen(false)}
+            role="dialog"
+            ref={dialogFocus}
+            aria-modal="true"
+            aria-label="Spot-check certificates"
           >
-            <div className="flex items-center justify-between px-5 py-3 border-b border-stone-200/80">
-              <div>
-                <h2 className="font-semibold text-base text-stone-900">
-                  Spot check — {eventName || 'Untitled event'}
-                </h2>
-                <p className="text-xs text-stone-500">
-                  {displayName} · CSV record {csvReview.numbers[index]}{sampleQr ? ' · Sample QR' : ''}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setOpen(false)}
-                className="p-2 hover:bg-stone-100 rounded-lg transition-colors cursor-pointer"
-                aria-label="Close spot check"
-              >
-                <X className="w-5 h-5 text-stone-500" />
-              </button>
-            </div>
-
-            <div className="relative flex-1 overflow-auto bg-stone-100 flex items-center justify-center p-4 min-h-[40vh]">
-              {rendering && (
-                <div className="absolute inset-0 z-10 flex items-center justify-center bg-stone-100/70">
-                  <Loader2 className="w-6 h-6 animate-spin text-stone-400" />
+            <div
+              className="ui-dialog bg-[#FBFAF5] border border-stone-200 w-full max-w-4xl max-h-[92vh] flex flex-col overflow-hidden"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between px-5 py-3 border-b border-stone-200/80">
+                <div>
+                  <h2 className="font-semibold text-base text-stone-900">
+                    Spot check — {eventName || 'Untitled event'}
+                  </h2>
+                  <p className="text-xs text-stone-500">
+                    {displayName} · CSV record {csvReview.numbers[index]}{sampleQr ? ' · Sample QR' : ''}
+                  </p>
                 </div>
-              )}
-              {dataUrl ? (
-                <img
-                  src={dataUrl}
-                  alt={`Certificate preview for ${displayName}`}
-                  className="max-w-full max-h-[60vh] w-auto h-auto rounded-lg shadow-lg"
-                />
-              ) : (
-                <div className="text-sm text-stone-400 py-16">Preview unavailable</div>
-              )}
-            </div>
+                <button
+                  type="button"
+                  onClick={() => setOpen(false)}
+                  className="p-2 hover:bg-stone-100 rounded-lg transition-colors cursor-pointer"
+                  aria-label="Close spot check"
+                >
+                  <X className="w-5 h-5 text-stone-500" />
+                </button>
+              </div>
 
-            <div className="flex items-center justify-center gap-3 px-5 py-3 border-t border-stone-200/80">
-              <button
-                type="button"
-                onClick={() => setIndex((i) => Math.max(i - 1, 0))}
-                disabled={index === 0}
-                className="p-2 rounded-lg border border-stone-200 hover:bg-stone-50 disabled:opacity-40 transition-colors cursor-pointer"
-                aria-label="Previous recipient"
-              >
-                <ChevronLeft className="w-4 h-4" />
-              </button>
-              <input
-                type="range"
-                min={0}
-                max={Math.max(0, csvData.length - 1)}
-                value={index}
-                onChange={(e) => setIndex(Number(e.target.value))}
-                className="w-64 accent-primary-600 cursor-pointer"
-                aria-label="Recipient selector"
-              />
-              <button
-                type="button"
-                onClick={() => setIndex((i) => Math.min(i + 1, csvData.length - 1))}
-                disabled={index >= csvData.length - 1}
-                className="p-2 rounded-lg border border-stone-200 hover:bg-stone-50 disabled:opacity-40 transition-colors cursor-pointer"
-                aria-label="Next recipient"
-              >
-                <ChevronRight className="w-4 h-4" />
-              </button>
+              <div className="relative flex-1 overflow-auto bg-stone-100 flex items-center justify-center p-4 min-h-[40vh]">
+                {rendering && (
+                  <div className="absolute inset-0 z-10 flex items-center justify-center bg-stone-100/70">
+                    <Loader2 className="w-6 h-6 animate-spin text-stone-400" />
+                  </div>
+                )}
+                {dataUrl ? (
+                  <img
+                    src={dataUrl}
+                    alt={`Certificate preview for ${displayName}`}
+                    className="max-w-full max-h-[60vh] w-auto h-auto rounded-lg shadow-lg"
+                  />
+                ) : (
+                  <div className="text-sm text-stone-400 py-16">Preview unavailable</div>
+                )}
+              </div>
+
+              <div className="flex items-center justify-center gap-3 px-5 py-3 border-t border-stone-200/80">
+                <button
+                  type="button"
+                  onClick={() => setIndex((i) => Math.max(i - 1, 0))}
+                  disabled={index === 0}
+                  className="p-2 rounded-lg border border-stone-200 hover:bg-stone-50 disabled:opacity-40 transition-colors cursor-pointer"
+                  aria-label="Previous recipient"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+                <input
+                  type="range"
+                  min={0}
+                  max={Math.max(0, csvData.length - 1)}
+                  value={index}
+                  onChange={(e) => setIndex(Number(e.target.value))}
+                  className="w-64 accent-primary-600 cursor-pointer"
+                  aria-label="Recipient selector"
+                />
+                <button
+                  type="button"
+                  onClick={() => setIndex((i) => Math.min(i + 1, csvData.length - 1))}
+                  disabled={index >= csvData.length - 1}
+                  className="p-2 rounded-lg border border-stone-200 hover:bg-stone-50 disabled:opacity-40 transition-colors cursor-pointer"
+                  aria-label="Next recipient"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </Presence>
     </>
   );
 }

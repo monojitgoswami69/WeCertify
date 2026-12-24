@@ -34,6 +34,10 @@ After every change that alters behavior, architecture, environment, data, or the
 
 ## UI
 
+Use shared radius tokens for controls, `ui-popover` for dropdowns, and `ui-overlay` / `ui-dialog` for modal surfaces. `src/components/ui/Presence.tsx` retains closing content briefly with `inert` and skips the delay for reduced motion. Use `useConfirmation` for actions requiring confirmation. Cancel is the default, and closing the dialog or leaving the event must not perform the action. Present validation errors inline. Keep certificate artwork and exported geometry unchanged.
+
+Keep focus cues inside controls or under links. Fields darken their existing border on focus. Avoid outer focus rings and preserve system focus indicators in forced colors.
+
 Open, editorial layouts. Typography, whitespace, and alignment carry the hierarchy.
 
 - Do not add cards, floating boxes, bordered content rectangles, gray inset panels, or pill badges unless the control is a real modal or a data table.
@@ -76,7 +80,7 @@ Issuance writes `events`, `certificates`, and a frozen design. The public id is 
 
 Public verification must keep working for certificates that were already issued. Do not change an issued id, and do not take down an old link because new validation is stricter.
 
-Only an explicitly mapped roster column or recognized person-name column supplies the public recipient name. Draft writes are serialized with a server revision per organizer; discard leaves a revision tombstone. Studio records the issuance event ID before registration and offers the existing event on recovery. Dashboard lists use pages of 100; complete CSV exports and the legacy full-roster API stream bounded database pages. Raw fields are loaded for individual actions or explicit bulk operations. Duplicating a reusable template creates a new row and version atomically.
+Only an explicitly mapped roster column or recognized person-name column supplies the public recipient name. Draft writes are serialized with a server revision per organizer; discard leaves a revision tombstone. Studio records the issuance event ID before registration and offers the existing event on recovery. Dashboard and Studio show active background mail queues in a bell dropdown beside the profile. The badge counts all nonterminal queues, including paused batches. The Dashboard event list uses “Add New Certificates” as its only Studio shortcut. Dashboard lists use pages of 100; complete CSV exports and the legacy full-roster API stream bounded database pages. The event mail queue and recipients use distinct event-scoped React keys. Raw fields are loaded for individual actions or explicit bulk operations. Duplicating a reusable template creates a new row and version atomically.
 
 ## Rendering
 
@@ -98,6 +102,8 @@ At issuance, `src/lib/issued-fonts.ts` requests the full font with `User-Agent: 
 Browser PDF is jsPDF. The worker writes its own PDF and sets the page to template pixels × 4/3 so the page box matches Studio. The image inside is still a different encoding.
 
 The static homepage loads only first-party CSS and fonts under its route-specific content security policy. The homepage and app share public/brand.css, licensed Space Grotesk for interface text and Jersey 10 for page titles, and original pixel illustrations in public/art. Keep these UI faces separate from certificate font selection and rendering. The font menu catalog is checked in; `npm run fonts:update` rebuilds the catalog from a pinned revision. Large browser ZIPs stream to disk where supported, or download in numbered parts with a 64 MiB accumulation target. On narrow screens, Studio switches between the sidebar and the canvas. Text and QR placement have keyboard-accessible controls.
+
+Regenerate the 10 light pixel-brick backgrounds and manifest in `public/starter-templates/` with `node scripts/build-starter-templates.mjs`. Selecting a design applies it directly in Studio. Only the artwork is rasterized. `src/lib/starter-templates.ts` supplies editable title, introduction, roster Name, event and verification QR layers. Sample values stay in the gallery. Event text follows the roster and Studio event name until independently edited. Existing issued designs use frozen artwork.
 
 Template uploads are capped at 10 MB (`MAX_TEMPLATE_BYTES`). Background rendering refuses artwork over its pixel budget. Overlays share an 8 megapixel budget.
 
@@ -151,7 +157,7 @@ Offboard through the allowlist. Deleting an organizer’s database user cascades
 
 The app connects as the database owner through the pooled `DATABASE_URL`. The worker is meant to use `WORKER_DATABASE_URL` for a `certify_worker` role on that same database, created from `worker/sql/create-worker-role.sql`. That role can read locked designs and update delivery state. It cannot read `google_credentials` or account secrets. Until that role exists, a local worker may use the same pooled URL. Do not invent a second database.
 
-`google_credentials` is the legacy browser-send token store. It needs `GMAIL_TOKEN_ENCRYPTION_KEY` (64 hex). Background mail does not use that table.
+`google_credentials` is the legacy browser-send token store. Browser sending requires a Google client ID, its secret and a stable server-only `GMAIL_TOKEN_ENCRYPTION_KEY` (64 hex). `GET /api/auth/google/tokens` reports `configured` separately from `account`. Studio and Dashboard offer consent only after a successful configured check with no grant. Studio displays authorization errors beside the sender. Background mail does not use that table.
 
 Logical backups stream checksummed NDJSON over a PostgreSQL cursor. They include mail history, prior acceptance, moderation and notices, exclude credentials and ephemeral request limits, and list referenced R2 keys. Restore into a fresh migrated target only. Restore also accepts legacy JSON archives, invalidates old sessions, preserves UUIDs, holds queued notices and keeps potentially sent recipients out of automatic retry. `npm run db:check-artwork` compares an archive to a complete bucket inventory. Production recovery also needs a tested Neon point-in-time restore and matching R2 retention.
 

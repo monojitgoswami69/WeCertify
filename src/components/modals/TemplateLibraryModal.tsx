@@ -1,5 +1,7 @@
 'use client';
+import { useConfirmation } from '../ui/useConfirmation';
 import { dialogFocus } from '../ui/dialog-focus';
+import { Presence, usePresence } from '../ui/Presence';
 
 import { useState, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
@@ -98,7 +100,9 @@ export function TemplateLibraryModal({ isOpen, onClose, onLoaded }: TemplateLibr
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isOpen, fetchTemplates, onClose]);
 
-  if (!isOpen || !mounted) return null;
+  const { ask, confirmation } = useConfirmation(isOpen ? 'library' : null);
+  const presence = usePresence(isOpen && mounted);
+  if (!presence) return null;
 
   // Load a selected template into the workspace
   const handleLoadTemplate = async (templateId: string) => {
@@ -220,7 +224,7 @@ export function TemplateLibraryModal({ isOpen, onClose, onLoaded }: TemplateLibr
 
   // Delete a saved template
   const handleDeleteTemplate = async (templateId: string, templateName: string) => {
-    const confirmed = window.confirm(`Are you sure you want to delete template "${templateName}"?`);
+    const confirmed = await ask('Delete template', `This will remove “${templateName}” from your saved templates.`, true);
     if (!confirmed) return;
 
     setDeletingId(templateId);
@@ -237,7 +241,7 @@ export function TemplateLibraryModal({ isOpen, onClose, onLoaded }: TemplateLibr
 
       setTemplates((prev) => prev.filter((t) => t.id !== templateId));
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Failed to delete template');
+      setError(err instanceof Error ? err.message : 'Failed to delete template');
     } finally {
       setDeletingId(null);
     }
@@ -249,7 +253,8 @@ export function TemplateLibraryModal({ isOpen, onClose, onLoaded }: TemplateLibr
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-900/40 animate-in fade-in duration-150"
+      {...presence}
+      className="ui-overlay fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-900/40"
       onClick={onClose}
       role="dialog"
       ref={dialogFocus}
@@ -257,9 +262,10 @@ export function TemplateLibraryModal({ isOpen, onClose, onLoaded }: TemplateLibr
       aria-labelledby="template-library-title"
     >
       <div
-        className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-2xl max-h-[85vh] flex flex-col overflow-hidden animate-in zoom-in-95 duration-150"
+        className="ui-dialog bg-white border border-slate-200 w-full max-w-2xl max-h-[85vh] flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
+        {confirmation}
         {/* Header */}
         <div className="p-4 border-b border-slate-200 flex items-center justify-between bg-slate-50/50">
           <div className="flex items-center gap-2.5">
@@ -337,7 +343,7 @@ export function TemplateLibraryModal({ isOpen, onClose, onLoaded }: TemplateLibr
               return (
                 <div
                   key={t.id}
-                  className="bg-white border border-slate-200 hover:border-slate-300 rounded-xl p-3.5 shadow-xs hover:shadow-sm transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  className="border-b border-slate-200 last:border-0 py-3.5 flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-3"
                 >
                   <div className="space-y-1">
                     <div className="flex items-center gap-2 flex-wrap">
@@ -406,8 +412,8 @@ export function TemplateLibraryModal({ isOpen, onClose, onLoaded }: TemplateLibr
                     </button>
                   </div>
 
-                  {historyFor === t.id && (
-                    <div className="w-full border-t border-slate-100 pt-2.5 mt-1">
+                  <Presence>{historyFor === t.id && (
+                    <div className="ui-disclosure w-full"><div className="min-h-0 overflow-hidden">
                       <p className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1.5">
                         Version history (last 10 saves)
                       </p>
@@ -444,8 +450,8 @@ export function TemplateLibraryModal({ isOpen, onClose, onLoaded }: TemplateLibr
                           ))}
                         </ul>
                       )}
-                    </div>
-                  )}
+                    </div></div>
+                  )}</Presence>
                 </div>
               );
             })

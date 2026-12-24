@@ -68,7 +68,7 @@ function LoginPageInner() {
   if (isCheckingSession && (authLoading || isAuthenticated)) {
     return (
       <div className="min-h-dvh bg-white flex items-center justify-center px-6">
-        <div className="flex items-center gap-3 rounded-full bg-white border border-app-border px-5 py-3 text-sm text-stone-700" role="status">
+        <div className="flex items-center gap-3 py-3 text-sm text-stone-700" role="status">
           <div className="size-4 rounded-full border-2 border-primary-200 border-t-primary-600 animate-spin" />
           <span>Checking session…</span>
         </div>
@@ -112,7 +112,7 @@ function LoginPageInner() {
           style={{ '--r': '-12deg' } as React.CSSProperties}
         />
 
-        <div className="w-full max-w-sm relative z-10">
+        <div className="animate-smooth-fade w-full max-w-sm relative z-10">
           <div className="text-center mb-7">
             <img src="/art/voxel-rosette.svg" alt="" className="w-12 h-12 mx-auto mb-4 voxel-sticker" />
             <h1 className="page-title">
@@ -126,7 +126,7 @@ function LoginPageInner() {
           {error && (
             <p
               role="alert"
-              className="mb-5 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-800"
+              className="animate-smooth-fade mb-5 text-sm text-red-800"
             >
               {error}
             </p>

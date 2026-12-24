@@ -1,5 +1,6 @@
 'use client';
 import { dialogFocus } from '../ui/dialog-focus';
+import { usePresence } from '../ui/Presence';
 
 import { useState, useMemo, useEffect } from 'react';
 import { createPortal } from 'react-dom';
@@ -99,7 +100,8 @@ export function EmailDeliveryModal({
   const startIndex = (effectivePage - 1) * PAGE_SIZE;
   const pageRecords = filteredRecords.slice(startIndex, startIndex + PAGE_SIZE);
 
-  if (!isOpen || !mounted) return null;
+  const presence = usePresence(isOpen && mounted);
+  if (!presence) return null;
 
   const handleDownloadFull = () => {
     downloadFullDeliveryReport(records, eventName);
@@ -129,7 +131,8 @@ export function EmailDeliveryModal({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-6 bg-slate-900/50 animate-in fade-in duration-200"
+      {...presence}
+      className="ui-overlay fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-6 bg-slate-900/50"
       onClick={onClose}
       role="dialog"
       ref={dialogFocus}
@@ -137,7 +140,7 @@ export function EmailDeliveryModal({
       aria-labelledby="email-delivery-modal-title"
     >
       <div
-        className="relative bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-5xl max-h-[90vh] flex flex-col overflow-hidden animate-in zoom-in-95 duration-200"
+        className="ui-dialog relative bg-white border border-slate-200 w-full max-w-5xl max-h-[90vh] flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Modal Header */}

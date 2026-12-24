@@ -42,7 +42,7 @@ export function MailBatchCallbackClient({
 
   return (
     <main className="min-h-dvh bg-white text-stone-900 flex flex-col justify-center px-6 py-16">
-      <div className="max-w-md mx-auto w-full rounded-3xl bg-white border border-app-border p-8 text-center space-y-4 shadow-[0_14px_40px_-24px_rgba(18,21,20,0.14)]">
+      <div className="animate-smooth-fade max-w-md mx-auto w-full text-center space-y-4">
         <img src={status === 'authorized' ? '/art/voxel-seal.svg' : '/art/voxel-envelope.svg'} alt="" className="size-12 mx-auto voxel-sticker" />
         <h1 className="page-title">
           {status === 'authorized' ? 'Gmail connected' : 'Connection not completed'}

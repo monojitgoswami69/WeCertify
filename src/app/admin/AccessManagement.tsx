@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
+import { Presence, showDialog } from '../../components/ui/Presence';
 import { Search, UserPlus } from 'lucide-react';
 import type { ManagedRole, PlatformRole } from '../../lib/platform-access';
 import { MAX_MAILS_PER_MINUTE, MAX_MAILS_PER_SECOND, type MailLimits } from '../../lib/mail-limits';
@@ -27,8 +28,8 @@ interface AccessManagementProps {
 }
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
-const fieldClass = 'form-control-text min-h-11 min-w-0 rounded-md border border-stone-400 bg-white px-3 font-normal text-slate-900 placeholder:text-stone-600 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary-600 sm:min-h-9';
-const buttonClass = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-md px-3.5 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-600 disabled:opacity-60 sm:min-h-9';
+const fieldClass = 'form-control-text min-h-11 min-w-0 rounded-md border border-stone-400 bg-white px-3 font-normal text-slate-900 placeholder:text-stone-600 sm:min-h-9';
+const buttonClass = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-md px-3.5 text-sm font-semibold disabled:opacity-60 sm:min-h-9';
 
 export function AccessManagement({
   access, callerRole, busy, error, onOpenAction, onGrant, onIssue, onLimits, onRevoke,
@@ -37,17 +38,12 @@ export function AccessManagement({
   const [selectedRole, setSelectedRole] = useState<ManagedRole | null>(null);
   const [search, setSearch] = useState('');
   const [action, setAction] = useState<AccountAction | null>(null);
-  const dialogRef = useRef<HTMLDialogElement>(null);
   const isSuperAdmin = callerRole === 'super_admin';
   const existing = access.find((account) => account.email === email.trim().toLowerCase());
   const role = isSuperAdmin ? selectedRole ?? (existing?.role === 'admin' ? 'admin' : 'user') : 'user';
   const canGrant = !busy && Boolean(email.trim()) && existing?.role !== 'super_admin' &&
     (isSuperAdmin || existing?.role !== 'admin');
   const visible = access.filter((account) => account.email.includes(search.trim().toLowerCase()));
-
-  useEffect(() => {
-    if (action && !dialogRef.current?.open) dialogRef.current?.showModal();
-  }, [action]);
 
   function openAction(account: AccessRow, kind: AccountAction['kind']) {
     onOpenAction();
@@ -151,10 +147,10 @@ export function AccessManagement({
                         aria-label={`Certificate issuance for ${account.email}`}
                         disabled={busy}
                         onClick={() => void onIssue(account.email, !account.canIssueCertificates)}
-                        className="inline-flex min-h-10 items-center gap-2 rounded-sm text-sm font-medium text-slate-900 enabled:hover:text-primary-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-600 disabled:opacity-60 sm:min-h-8"
+                        className="inline-flex min-h-10 items-center gap-2 rounded-sm text-sm font-medium text-slate-900 enabled:hover:text-primary-800 disabled:opacity-60 sm:min-h-8"
                       >
-                        <span aria-hidden="true" className={`relative h-5 w-9 shrink-0 rounded-full ${account.canIssueCertificates ? 'bg-primary-600' : 'bg-stone-500'}`}>
-                          <span className={`absolute top-0.5 size-4 rounded-full bg-white ${account.canIssueCertificates ? 'right-0.5' : 'left-0.5'}`} />
+                        <span aria-hidden="true" className={`relative h-5 w-9 shrink-0 rounded-full motion-safe:transition-colors ${account.canIssueCertificates ? 'bg-primary-600' : 'bg-stone-500'}`}>
+                          <span className={`absolute left-0.5 top-0.5 size-4 rounded-full bg-white motion-safe:transition-transform ${account.canIssueCertificates ? 'translate-x-4' : 'translate-x-0'}`} />
                         </span>
                         {account.canIssueCertificates ? 'Enabled' : 'Disabled'}
                       </button>
@@ -172,14 +168,14 @@ export function AccessManagement({
                     {isSuperAdmin && (
                       <button type="button" disabled={busy} onClick={() => openAction(account, 'limits')}
                         aria-label={`Edit sending limits for ${account.email}`}
-                        className="min-h-10 rounded-sm text-sm font-semibold text-primary-800 enabled:hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-600 disabled:opacity-60">
+                        className="min-h-10 rounded-sm text-sm font-semibold text-primary-800 enabled:hover:underline disabled:opacity-60">
                         Edit limits
                       </button>
                     )}
                     {canManageAccount && account.role !== 'super_admin' && (
                       <button type="button" disabled={busy} onClick={() => openAction(account, 'revoke')}
                         aria-label={`Revoke sign-in for ${account.email}`}
-                        className="min-h-10 rounded-sm text-sm font-semibold whitespace-nowrap text-red-800 enabled:hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-700 disabled:opacity-60 lg:col-start-2">
+                        className="min-h-10 rounded-sm text-sm font-semibold whitespace-nowrap text-red-800 enabled:hover:underline disabled:opacity-60 lg:col-start-2">
                         Revoke sign-in
                       </button>
                     )}
@@ -191,14 +187,13 @@ export function AccessManagement({
         )}
       </section>
 
-      {action && (
+      <Presence>{action && (
         <dialog
-          ref={dialogRef}
+          ref={showDialog}
           aria-labelledby="account-action-title"
           aria-describedby="account-action-description"
-          onClose={() => setAction(null)}
-          onCancel={(event) => { if (busy) event.preventDefault(); }}
-          className="fixed inset-0 m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-lg overflow-y-auto rounded-lg border border-app-border bg-app-background p-5 text-slate-900 shadow-xl backdrop:bg-slate-950/40 sm:p-6"
+          onCancel={(event) => { event.preventDefault(); if (!busy) setAction(null); }}
+          className="ui-dialog fixed inset-0 m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-lg overflow-y-auto rounded-lg border border-app-border bg-app-background p-5 text-slate-900 shadow-xl backdrop:bg-slate-950/40 sm:p-6"
         >
           <h2 id="account-action-title" className="section-title">
             {action.kind === 'limits' ? 'Edit sending limits' : 'Revoke sign-in access'}
@@ -218,7 +213,7 @@ export function AccessManagement({
                     mailsPerSecond: Number(form.get('second')),
                   })
                 : await onRevoke(action.account.email);
-              if (saved) dialogRef.current?.close();
+              if (saved) setAction(null);
             }}
           >
             {action.kind === 'limits' && (
@@ -237,7 +232,7 @@ export function AccessManagement({
             )}
             {error && <p role="alert" className="mt-3 text-sm text-red-800">{error}</p>}
             <div className="mt-6 flex flex-wrap justify-end gap-2">
-              <button type="button" disabled={busy} autoFocus={action.kind === 'revoke'} onClick={() => dialogRef.current?.close()}
+              <button type="button" disabled={busy} autoFocus={action.kind === 'revoke'} onClick={() => setAction(null)}
                 className={`${buttonClass} text-stone-800 enabled:hover:bg-app-header`}>
                 Cancel
               </button>
@@ -248,7 +243,7 @@ export function AccessManagement({
             </div>
           </form>
         </dialog>
-      )}
+      )}</Presence>
     </div>
   );
 }

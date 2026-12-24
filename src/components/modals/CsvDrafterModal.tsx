@@ -1,5 +1,6 @@
 'use client';
 import { dialogFocus } from '../ui/dialog-focus';
+import { usePresence } from '../ui/Presence';
 
 import { useEffect, useState } from 'react';
 import { X, Plus, Trash2, Table2 } from 'lucide-react';
@@ -47,7 +48,8 @@ export function CsvDrafterModal({ open, onClose }: { open: boolean; onClose: () 
     };
   }, [open, onClose]);
 
-  if (!open) return null;
+  const presence = usePresence(open);
+  if (!presence) return null;
 
   const setCell = (r: number, c: number, value: string) =>
     setRows((prev) => prev.map((row, ri) => (ri === r ? row.map((cell, ci) => (ci === c ? value : cell)) : row)));
@@ -92,7 +94,8 @@ export function CsvDrafterModal({ open, onClose }: { open: boolean; onClose: () 
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-stone-950/60 backdrop-blur-xs flex items-center justify-center p-4 animate-fade-in"
+      {...presence}
+      className="ui-overlay fixed inset-0 z-50 bg-stone-950/60 backdrop-blur-xs flex items-center justify-center p-4"
       onClick={onClose}
       role="dialog"
       ref={dialogFocus}
@@ -100,7 +103,7 @@ export function CsvDrafterModal({ open, onClose }: { open: boolean; onClose: () 
       aria-label="Draft CSV"
     >
       <div
-        className="bg-[#FBFAF5] rounded-2xl border border-stone-200 shadow-2xl w-full max-w-4xl max-h-[88vh] flex flex-col overflow-hidden"
+        className="ui-dialog bg-[#FBFAF5] border border-stone-200 w-full max-w-4xl max-h-[88vh] flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-stone-200/80">

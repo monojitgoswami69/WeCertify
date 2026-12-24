@@ -1,5 +1,7 @@
 'use client';
 
+import { useConfirmation } from '../../components/ui/useConfirmation';
+
 import { useState, useEffect, useMemo, useCallback, useRef, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
@@ -11,7 +13,6 @@ import {
   Search,
   ChevronRight,
   ChevronLeft,
-  Palette,
   KeyRound,
   AlertCircle,
   Copy,
@@ -25,7 +26,7 @@ import { useAppStore } from '../../store/useAppStore';
 import { useHistoryStore } from '../../store/useHistoryStore';
 import { downloadBlob } from '../../lib/utils';
 import { WeCertifyHeader } from '../../components/account/WeCertifyHeader';
-import { MailQueueBanner } from '../../components/account/MailQueueBanner';
+import { MailQueueMenu } from '../../components/account/MailQueueMenu';
 import { IssuerWorkspace } from '../../components/account/IssuerWorkspace';
 import { apiFetch, fetchEventDesign, fetchEventParticipants } from '../../lib/api-client';
 import { emailIssuedCertificate, renderIssuedPdf } from '../../lib/issued-certificate';
@@ -40,6 +41,7 @@ function DashboardContent() {
   const eventIdParam = searchParams.get('eventId');
   const legacyEventName = searchParams.get('event');
   const selectedEventKey = eventIdParam || legacyEventName;
+  const { ask, confirmation } = useConfirmation(selectedEventKey);
   const logout = useAuthStore((state) => state.logout);
   const senderEmail = useAuthStore((state) => state.user?.email);
   const canModerate = useAuthStore((state) => canManageAccess(state.user?.platformRole));
@@ -228,9 +230,9 @@ function DashboardContent() {
     if (!eventId || !cert.hasRenderFields || workingCertificate) return;
     if (action === 'email') {
       if (!cert.recipientEmail || cert.mailStatus === 'unknown' || cert.mailStatus === 'sending') return;
-      if (!window.confirm(cert.mailStatus === 'accepted'
-        ? `Gmail already accepted this certificate email. Send another copy to ${cert.recipientEmail}?`
-        : `Send the certificate to ${cert.recipientEmail} from your connected Gmail account?`)) return;
+      if (!await ask(cert.mailStatus === 'accepted' ? 'Resend certificate' : 'Send certificate', cert.mailStatus === 'accepted'
+        ? `Gmail already accepted this email. This will send another copy to ${cert.recipientEmail}.`
+        : `Your connected Gmail account will send this certificate to ${cert.recipientEmail}.`)) return;
     }
     setCertificateNotice(null);
     setWorkingCertificate(cert.id);
@@ -277,7 +279,9 @@ function DashboardContent() {
 
   async function changeVisibility(cert: DashboardParticipant) {
     const hidden = !cert.publicNameHidden;
-    if (!window.confirm(hidden ? 'Withhold the public recipient name and download? This link will still verify.' : 'Show the original name and certificate publicly on this link?')) return;
+    if (!await ask(hidden ? 'Hide public details' : 'Show public details', hidden
+      ? 'The recipient name and download will be hidden. The link will still verify the certificate.'
+      : 'Anyone with this link will be able to see the original name and download the certificate.')) return;
     setWorkingCertificate(cert.id);
     try {
       const response = await apiFetch(`/api/certificates/${cert.id}/visibility`, {
@@ -298,10 +302,12 @@ function DashboardContent() {
     const isCurrentlyRevoked = cert.status === 'revoked';
     const actionName = isCurrentlyRevoked ? 'reinstate' : 'revoke';
 
-    const confirmed = window.confirm(
+    const confirmed = await ask(
+      isCurrentlyRevoked ? 'Reinstate certificate' : 'Revoke certificate',
       isCurrentlyRevoked
-        ? `Reinstate certificate for "${cert.recipientName}"?`
-        : `Are you sure you want to revoke the certificate for "${cert.recipientName}"? Public verification will flag it as revoked.`
+        ? `Public verification will show the certificate for ${cert.recipientName} as active again.`
+        : `Public verification will flag the certificate for ${cert.recipientName} as revoked.`,
+      !isCurrentlyRevoked
     );
     if (!confirmed) return;
 
@@ -427,32 +433,21 @@ function DashboardContent() {
 
   return (
     <div className="animate-fade-in h-screen h-dvh bg-app-background text-slate-900 flex flex-col font-sans overflow-hidden">
+      {confirmation}
       <WeCertifyHeader>
-          {canModerate && (
-            <Link
-              href="/admin"
-              aria-label="Manage access"
-              title="Manage access"
-              className="inline-flex min-h-10 items-center gap-2 px-2 text-sm font-semibold text-slate-800 hover:text-primary-700"
-            >
-              <KeyRound className="h-4 w-4" aria-hidden="true" />
-              <span className="hidden sm:inline">Manage access</span>
-            </Link>
-          )}
-          {/* Quick link to Canvas Studio */}
-            <button
-              type="button"
-              onClick={handleOpenNewStudio}
-              className="brick-btn-dark inline-flex min-h-9 items-center gap-2 rounded-full px-4 text-sm font-semibold cursor-pointer"
-              aria-label="Canvas Studio"
-              title="Open Certificate Canvas Studio"
-            >
-              <Palette className="size-4" aria-hidden="true" />
-              <span className="hidden sm:inline">Canvas Studio</span>
-            </button>
-
+        {canModerate && (
+          <Link
+            href="/admin"
+            aria-label="Manage access"
+            title="Manage access"
+            className="inline-flex min-h-10 items-center gap-2 px-2 text-sm font-semibold text-slate-800 hover:text-primary-700"
+          >
+            <KeyRound className="h-4 w-4" aria-hidden="true" />
+            <span className="hidden sm:inline">Manage access</span>
+          </Link>
+        )}
+        <MailQueueMenu />
       </WeCertifyHeader>
-      <MailQueueBanner />
 
       {/* ------------------------------------------------------------- */}
       {/* Main Scrollable Container (Scrollbar strictly below header)    */}
@@ -584,12 +579,12 @@ function DashboardContent() {
               </div>
             )}
             {detailedEventSummary?.eventId && detailedEventSummary.designLocked && (
-              <EventMailQueue key={detailedEventSummary.eventId} eventId={detailedEventSummary.eventId}
+              <EventMailQueue key={`mail-queue:${detailedEventSummary.eventId}`} eventId={detailedEventSummary.eventId}
                  senderEmail={senderEmail} onChange={() => fetchEventDetails(detailedEventSummary.eventId!)} />
             )}
 
             {detailedEventSummary?.eventId && (
-              <EventRecipients key={detailedEventSummary.eventId} eventId={detailedEventSummary.eventId}
+              <EventRecipients key={`recipients:${detailedEventSummary.eventId}`} eventId={detailedEventSummary.eventId}
                 eventName={detailedEventSummary.eventName} designLocked={Boolean(detailedEventSummary.designLocked)}
                 onChange={() => fetchEventDetails(detailedEventSummary.eventId!)} />
             )}
@@ -612,7 +607,7 @@ function DashboardContent() {
                   onChange={(e) => { setPage(0); setParticipantSearchQuery(e.target.value); }}
                   placeholder="Filter by name, email, or cert ID..."
                   aria-label="Filter participants"
-                  className="form-control-text min-h-11 w-full rounded-md border border-stone-400 bg-white pr-3 pl-8.5 text-slate-900 placeholder:text-stone-600 focus-visible:outline-2 focus-visible:outline-primary-600 sm:min-h-9"
+                  className="form-control-text min-h-11 w-full rounded-md border border-stone-400 bg-white pr-3 pl-8.5 text-slate-900 placeholder:text-stone-600 sm:min-h-9"
                 />
               </div>
 
@@ -672,7 +667,7 @@ function DashboardContent() {
                 </button>
               </nav>
             )}
-            <div className="border-y border-app-border overflow-hidden">
+            <div className="rounded-xl border border-app-border overflow-hidden">
               {loadingDetails ? (
                 <div className="py-6 space-y-2.5">
                   {[1, 2, 3, 4].map((n) => (
@@ -770,7 +765,7 @@ function DashboardContent() {
                               {cert.hasRenderFields && !isRevoked && (
                                 <button type="button" onClick={() => void handleCertificateAction(cert, 'download')}
                                   disabled={Boolean(workingCertificate)} aria-label={`Download certificate for ${cert.recipientName}`}
-                                  className="mr-2 text-slate-600 hover:text-slate-900 disabled:opacity-50">
+                                  className="mr-2 rounded-lg p-1.5 text-slate-600 hover:bg-stone-100 hover:text-slate-900 disabled:opacity-50">
                                   <Download className="inline h-4 w-4" />
                                 </button>
                               )}
@@ -779,7 +774,7 @@ function DashboardContent() {
                               {cert.hasRenderFields && !isRevoked && cert.recipientEmail && cert.mailStatus !== 'unknown' && cert.mailStatus !== 'sending' && (
                                 <button type="button" onClick={() => void handleCertificateAction(cert, 'email')}
                                   disabled={Boolean(workingCertificate)} aria-label={`${cert.mailStatus === 'accepted' ? 'Resend' : 'Email'} certificate to ${cert.recipientName}`}
-                                  className="mr-2 text-slate-600 hover:text-slate-900 disabled:opacity-50">
+                                  className="mr-2 rounded-lg p-1.5 text-slate-600 hover:bg-stone-100 hover:text-slate-900 disabled:opacity-50">
                                   <Mail className="inline h-4 w-4" />
                                 </button>
                               )}
@@ -861,7 +856,7 @@ function DashboardContent() {
                   onChange={(e) => setEventSearchQuery(e.target.value)}
                   placeholder="Filter registered events..."
                   aria-label="Filter registered events"
-                  className="form-control-text min-h-11 w-full rounded-md border border-stone-400 bg-white pr-3 pl-8.5 text-slate-900 placeholder:text-stone-600 focus-visible:outline-2 focus-visible:outline-primary-600 sm:min-h-9"
+                  className="form-control-text min-h-11 w-full rounded-md border border-stone-400 bg-white pr-3 pl-8.5 text-slate-900 placeholder:text-stone-600 sm:min-h-9"
                 />
               </div>
 
@@ -874,7 +869,7 @@ function DashboardContent() {
 
             {/* List of Present Records Directly On Page */}
             {loading && events.length === 0 ? (
-              <div className="border-y border-app-border overflow-hidden divide-y divide-app-border">
+              <div className="rounded-xl border border-app-border overflow-hidden divide-y divide-app-border">
                 <div className="hidden md:grid dashboard-events-grid px-3 py-2.5 sm:py-3 text-xs font-semibold text-stone-700 bg-app-header border-b border-app-border">
                   <div className="text-left">Event Name</div>
                   <div className="text-right">Date Issued</div>
@@ -909,7 +904,7 @@ function DashboardContent() {
                 </p>
               </section>
             ) : (
-              <div className="border-y border-app-border overflow-hidden">
+              <div className="rounded-xl border border-app-border overflow-hidden">
                 {/* Desktop Column Header */}
                 <div className="hidden md:grid dashboard-events-grid px-3 py-2.5 sm:py-3 text-xs font-semibold text-stone-700 bg-app-header border-b border-app-border">
                   <div className="text-left">Event Name</div>

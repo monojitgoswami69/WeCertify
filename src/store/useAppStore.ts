@@ -72,6 +72,14 @@ const RESET_TEMPLATE_STATE = {
   registrationDirty: false,
 };
 
+function eventUpdate(state: AppStore, eventName: string) {
+  const index = state.boxes.findIndex(box => box.id === 'starter-event' && box.kind === 'static' && box.staticText === state.eventName);
+  if (index < 0) return { eventName };
+  const boxes = [...state.boxes];
+  boxes[index] = { ...boxes[index], staticText: eventName };
+  return { eventName, boxes };
+}
+
 interface AppStore {
   // Template State
   templateFile: File | null;
@@ -453,7 +461,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
         csvHeaders: headers,
         csvData: cleaned.data,
         csvReview: cleaned.review,
-        eventName: state.eventName || defaultEventName || 'General Event',
+        ...eventUpdate(state, state.eventName || defaultEventName || 'General Event'),
         emailColumn: emailCol,
         nameColumn: nameCol || '',
         emailSettings: newEmailSettings,
@@ -470,7 +478,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
 
   setEventLabel: (eventLabel) => set(editLayout(() => ({ eventLabel }))),
 
-  setEventName: (eventName) => set(editLayout(() => ({ eventName }))),
+  setEventName: (eventName) => set(editLayout(state => eventUpdate(state, eventName))),
 
   clearCsvData: () =>
     set((state) => state.issuanceStarted || state.isBatchRegistering ? state : ({
@@ -478,7 +486,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
       csvHeaders: [],
       csvData: [],
       csvReview: { numbers: [], ignored: [] },
-      eventName: '',
+      ...eventUpdate(state, ''),
       emailColumn: '',
       registrationEventId: null,
       isBatchRegistered: false,

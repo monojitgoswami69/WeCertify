@@ -1,5 +1,6 @@
 'use client';
 import { dialogFocus } from '../ui/dialog-focus';
+import { Presence } from '../ui/Presence';
 
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
@@ -19,6 +20,7 @@ export function AccountMenu({ compact = false }: { compact?: boolean }) {
   const [issuedByName, setIssuedByName] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const trigger = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -27,7 +29,10 @@ export function AccountMenu({ compact = false }: { compact?: boolean }) {
       if (!menuRef.current?.contains(event.target as Node)) setOpen(false);
     };
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setOpen(false);
+      if (event.key === 'Escape') {
+        setOpen(false);
+        trigger.current?.focus();
+      }
     };
     document.addEventListener('mousedown', onPointer);
     document.addEventListener('keydown', onKey);
@@ -43,6 +48,7 @@ export function AccountMenu({ compact = false }: { compact?: boolean }) {
   const initial = label.slice(0, 1).toUpperCase() || 'C';
 
   const openEditor = () => {
+    trigger.current?.focus();
     setIssuedByName(user.issuedByName || user.name);
     setError('');
     setEditing(true);
@@ -65,12 +71,13 @@ export function AccountMenu({ compact = false }: { compact?: boolean }) {
   return (
     <div className="relative" ref={menuRef}>
       <button
+        ref={trigger}
         type="button"
         onClick={() => setOpen((value) => !value)}
         aria-expanded={open}
         aria-haspopup="menu"
         aria-label={`Account menu for ${label}`}
-        className={`flex items-center gap-2 rounded-md px-1.5 py-1 text-stone-800 hover:text-stone-950 focus-visible:outline-2 focus-visible:outline-primary-600 cursor-pointer ${compact ? '' : 'min-h-10'}`}
+        className={`flex items-center gap-2 rounded-xl px-1.5 py-1 text-stone-800 hover:bg-stone-100 hover:text-stone-950 aria-expanded:bg-stone-100 cursor-pointer ${compact ? '' : 'min-h-10'}`}
         title={user.email}
       >
         {user.picture ? (
@@ -88,9 +95,9 @@ export function AccountMenu({ compact = false }: { compact?: boolean }) {
         {!compact && <span className="hidden sm:block max-w-[9rem] truncate text-sm font-semibold">{label}</span>}
       </button>
 
-      {open && (
-        <div role="menu" className="absolute right-0 top-full mt-1 w-60 bg-white border border-stone-200 z-50">
-          <div className="px-3 py-2.5 border-b border-stone-200">
+      <Presence>{open && (
+        <div role="menu" className="ui-popover absolute right-0 top-full mt-2 w-64 max-w-[calc(100vw-2rem)] origin-top-right bg-white border border-stone-200 z-50 p-1.5">
+          <div className="px-3 py-2.5 border-b border-stone-200 mb-1.5">
             <p className="text-sm font-semibold text-stone-900 truncate">{user.name}</p>
             <p className="text-sm text-stone-700 truncate">{user.email}</p>
             {canManageAccess(user.platformRole) && (
@@ -104,7 +111,7 @@ export function AccountMenu({ compact = false }: { compact?: boolean }) {
               href="/admin"
               role="menuitem"
               onClick={() => setOpen(false)}
-              className="w-full px-3 py-2 text-sm text-stone-800 hover:bg-stone-50 flex items-center gap-2"
+              className="w-full rounded-lg px-3 py-2.5 text-sm text-stone-800 hover:bg-stone-100 flex items-center gap-2.5"
             >
               <KeyRound className="w-4 h-4" aria-hidden="true" />
               Manage access
@@ -114,9 +121,9 @@ export function AccountMenu({ compact = false }: { compact?: boolean }) {
             type="button"
             role="menuitem"
             onClick={openEditor}
-            className="w-full text-left px-3 py-2 text-sm text-stone-800 hover:bg-stone-50 flex items-center gap-2 cursor-pointer"
+            className="w-full rounded-lg text-left px-3 py-2.5 text-sm text-stone-800 hover:bg-stone-100 flex items-center gap-2.5 cursor-pointer"
           >
-            <UserRound className="w-4 h-4" />
+            <UserRound className="w-4 h-4" aria-hidden="true" />
             Edit profile
           </button>
           <button
@@ -126,18 +133,18 @@ export function AccountMenu({ compact = false }: { compact?: boolean }) {
               try { await logout(); router.push('/login'); }
               catch { setError('Sign-out was not confirmed. Check your connection and try again.'); }
             }}
-            className="w-full text-left px-3 py-2 text-sm text-red-700 hover:bg-red-50 flex items-center gap-2 border-t border-stone-200 cursor-pointer"
+            className="mt-1 w-full rounded-lg text-left px-3 py-2.5 text-sm text-red-700 hover:bg-red-50 flex items-center gap-2.5 cursor-pointer"
           >
-            <LogOut className="w-4 h-4" />
+            <LogOut className="w-4 h-4" aria-hidden="true" />
             Log out
           </button>
           {error && <p role="alert" className="px-3 py-2 text-sm text-red-700">{error}</p>}
         </div>
-      )}
+      )}</Presence>
 
-      {editing && (
+      <Presence>{editing && (
         <div
-          className="fixed inset-0 z-[80] bg-stone-900/40 flex items-center justify-center p-4"
+          className="ui-overlay fixed inset-0 z-[80] bg-stone-900/40 flex items-center justify-center p-4"
           onClick={() => !saving && setEditing(false)}
         >
           <div
@@ -146,7 +153,7 @@ export function AccountMenu({ compact = false }: { compact?: boolean }) {
             onKeyDown={event => { if (event.key === 'Escape' && !saving) setEditing(false); }}
             aria-modal="true"
             aria-labelledby="profile-title"
-            className="w-full max-w-md bg-white border border-app-border rounded-2xl p-6"
+            className="ui-dialog max-h-[90dvh] w-full max-w-md overflow-y-auto bg-white border border-app-border p-6"
             onClick={(event) => event.stopPropagation()}
           >
             <h2 id="profile-title" className="section-title text-stone-900">
@@ -186,7 +193,7 @@ export function AccountMenu({ compact = false }: { compact?: boolean }) {
             </div>
           </div>
         </div>
-      )}
+      )}</Presence>
     </div>
   );
 }

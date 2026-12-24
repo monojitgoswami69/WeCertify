@@ -8,6 +8,7 @@ import {
 } from '../../lib/api-client';
 import { freezeRenderFields, getDesignFields } from '../../lib/render-fields';
 import { emailIssuedCertificate } from '../../lib/issued-certificate';
+import { Presence } from '../../components/ui/Presence';
 import { BatchReviewDialog } from '../../components/modals/BatchReviewDialog';
 import { rosterIdentity, type ReviewRecord } from '../../lib/batch-review';
 import { singleRecipientEmail } from '../../lib/mail-preferences';
@@ -231,7 +232,7 @@ export function EventRecipients({ eventId, eventName, designLocked, onChange }: 
   const modeButton = (selected: NonNullable<typeof mode>, label: string, icon?: React.ReactNode) => (
     <button type="button" aria-pressed={mode === selected} disabled={working}
       onClick={() => void open(mode === selected && design ? null : selected)}
-      className="inline-flex items-center gap-1.5 border-b border-stone-300 py-1 text-xs font-semibold text-slate-800 hover:border-slate-900 disabled:opacity-50">
+      className="inline-flex items-center gap-1.5 rounded-full bg-app-surface px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-stone-200 aria-pressed:bg-stone-900 aria-pressed:text-white disabled:opacity-50">
       {icon}{label}
     </button>
   );
@@ -247,8 +248,9 @@ export function EventRecipients({ eventId, eventName, designLocked, onChange }: 
       {working && <p className="text-xs text-stone-600" role="status">Working…</p>}
       {notice && <p role="status" className={`text-sm ${notice.error ? 'text-red-700' : 'text-slate-700'}`}>{notice.text}</p>}
 
-      {mode === 'confirm' && design && (
-        <div className="max-w-lg space-y-2">
+      <Presence>{mode && design && <div className="ui-disclosure"><div className="min-h-0 overflow-hidden">
+      {mode === 'confirm' && (
+        <div className="animate-smooth-fade max-w-lg space-y-2">
           <img src={design.imageData} alt="Saved certificate artwork" className="max-h-48 max-w-full object-contain" />
           <p className="text-sm text-slate-700">
             Confirm this is the design originally issued. Its printed values will be available on existing public certificate links.
@@ -260,8 +262,8 @@ export function EventRecipients({ eventId, eventName, designLocked, onChange }: 
         </div>
       )}
 
-      {mode === 'individual' && design && (
-        <form onSubmit={addIndividual} className="max-w-3xl space-y-3">
+      {mode === 'individual' && (
+        <form onSubmit={addIndividual} className="animate-smooth-fade max-w-3xl space-y-3">
           <div className="grid gap-2 sm:grid-cols-2">
             <label className="text-xs font-semibold">Full name<input className={inputClass} value={name} required onChange={(e) => setName(e.target.value)} /></label>
             <label className="text-xs font-semibold">Email<input className={inputClass} value={email} type="email" required={emailNow} onChange={(e) => setEmail(e.target.value)} /></label>
@@ -276,8 +278,8 @@ export function EventRecipients({ eventId, eventName, designLocked, onChange }: 
         </form>
       )}
 
-      {mode === 'bulk' && design && (
-        <div className="space-y-3">
+      {mode === 'bulk' && (
+        <div className="animate-smooth-fade space-y-3">
           <label className="block max-w-md text-xs font-semibold">Recipient CSV
             <input type="file" accept=".csv,text/csv" aria-label="Recipient CSV" disabled={working}
               className={inputClass} onChange={(e) => void loadCsv(e.target.files?.[0])} />
@@ -293,13 +295,14 @@ export function EventRecipients({ eventId, eventName, designLocked, onChange }: 
               <button type="button" disabled={working || !nameColumn} onClick={() => void openBatchReview()} className={buttonClass}>
                 Review CSV batch
               </button>
-              {batchReview && <BatchReviewDialog title={`Review CSV batch · ${eventName}`}
+              <Presence>{batchReview && <BatchReviewDialog title={`Review CSV batch · ${eventName}`}
                 records={batchReview.records} cleaning={csv.review} template={batchReview.image} layout={design.layoutConfig}
-                onClose={() => setBatchReview(null)} onIssue={addBulk} />}
+                onClose={() => setBatchReview(null)} onIssue={addBulk} />}</Presence>
             </>
           )}
         </div>
       )}
+      </div></div>}</Presence>
     </section>
   );
 }

@@ -186,17 +186,17 @@ export function BoxCustomizer() {
       );
     }
     return (
-      <div className="space-y-4 py-2">
+      <div className="animate-smooth-fade space-y-4 py-2">
         <p className="text-xs text-stone-500">
           Click an element on the canvas to customize it, or select below:
         </p>
-        <div className="space-y-1.5">
+        <div className="space-y-1">
           {boxes.map((box, index) => (
             <button
               key={box.id}
               type="button"
               onClick={() => setActiveBox(box.id)}
-              className="w-full flex items-center justify-between py-2 px-3 rounded-lg border border-stone-200/80 hover:border-stone-400 hover:bg-stone-50 text-left transition-colors"
+              className="w-full flex items-center justify-between rounded-lg py-2 px-2 hover:bg-stone-50 text-left transition-colors"
             >
               <span className="text-xs font-medium text-stone-800">
                 {box.kind === 'static'
@@ -213,7 +213,7 @@ export function BoxCustomizer() {
               key={zone.id}
               type="button"
               onClick={() => setActiveQrId(zone.id)}
-              className="w-full flex items-center justify-between py-2 px-3 rounded-lg border border-stone-200/80 hover:border-stone-400 hover:bg-stone-50 text-left transition-colors"
+              className="w-full flex items-center justify-between rounded-lg py-2 px-2 hover:bg-stone-50 text-left transition-colors"
             >
               <span className="text-xs font-medium text-stone-800">
                 {qrZones.length > 1 ? `QR Code ${index + 1}` : 'QR Verification Code'}
@@ -378,7 +378,7 @@ export function BoxCustomizer() {
   ];
 
   return (
-    <div className="space-y-4">
+    <div className="animate-smooth-fade space-y-4">
       <div className="flex items-center justify-between">
         <div>
           <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Selected Box</p>
@@ -399,7 +399,7 @@ export function BoxCustomizer() {
       </div>
 
       {previewValue && (
-        <div className="p-2 bg-primary-50 rounded-lg border border-primary-100">
+        <div className="border-l-2 border-primary-300 pl-3">
           <p className="text-xs font-semibold text-primary-700 mb-0.5">First row preview:</p>
           <p className="text-sm font-medium text-primary-800 truncate">{previewValue}</p>
         </div>

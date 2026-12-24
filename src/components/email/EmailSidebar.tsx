@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Mail, FileText, Paperclip, CheckCircle2 } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import { useAuthStore } from '../../store/useAuthStore';
-import { disconnectGoogleAccount, getGoogleConnection } from '../../lib/api-client';
+import { disconnectGoogleAccount, getGoogleConnection, GMAIL_NOT_CONFIGURED } from '../../lib/api-client';
 import { EmailSendButton } from './EmailSendButton';
 import { GmailAuthorization } from './GmailAuthorization';
 import { CustomSelect } from '../ui/CustomSelect';
@@ -24,37 +24,40 @@ export function EmailSidebar() {
     setEmailSettings,
     setConnectedGoogleAccount,
     resetToDownload,
-    setError,
   } = useAppStore();
 
   const loginEmail = useAuthStore((state) => state.user?.email);
-  const [checkingConnection, setCheckingConnection] = useState(true);
+  const [connection, setConnection] = useState<'checking' | 'configured' | 'unconfigured' | 'failed'>('checking');
+  const [gmailError, setGmailError] = useState('');
+  const [checkAttempt, setCheckAttempt] = useState(0);
   const [disconnecting, setDisconnecting] = useState(false);
 
   useEffect(() => {
     if (!loginEmail) return;
     const controller = new AbortController();
-    setCheckingConnection(true);
+    setConnection('checking');
+    setGmailError('');
+    setConnectedGoogleAccount(null);
     getGoogleConnection(controller.signal)
-      .then((account) => {
-        if (!controller.signal.aborted) setConnectedGoogleAccount(account);
+      .then(({ configured, account }) => {
+        if (controller.signal.aborted) return;
+        setConnection(configured ? 'configured' : 'unconfigured');
+        if (configured) setConnectedGoogleAccount(account);
       })
-      .catch((error) => {
-        if (!controller.signal.aborted) setError(error.message);
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setCheckingConnection(false);
+      .catch(() => {
+        if (!controller.signal.aborted) setConnection('failed');
       });
     return () => controller.abort();
-  }, [loginEmail, setConnectedGoogleAccount, setError]);
+  }, [loginEmail, setConnectedGoogleAccount, checkAttempt]);
 
   const disconnect = async () => {
+    setGmailError('');
     setDisconnecting(true);
     try {
       await disconnectGoogleAccount();
       setConnectedGoogleAccount(null);
     } catch (error) {
-      setError(error instanceof Error ? error.message : 'Could not disconnect Gmail');
+      setGmailError(error instanceof Error ? error.message : 'Could not disconnect Gmail');
     } finally {
       setDisconnecting(false);
     }
@@ -166,15 +169,22 @@ export function EmailSidebar() {
               <p className="text-xs font-semibold text-stone-500">Sending from</p>
               <p className="truncate text-sm font-semibold text-slate-800">{loginEmail}</p>
             </div>
-            {connectedGoogleAccount?.email === loginEmail && !checkingConnection && (
+            {connection === 'configured' && connectedGoogleAccount?.email === loginEmail && (
               <button type="button" onClick={() => void disconnect()} disabled={isSending || disconnecting}
                 className="text-xs font-semibold text-stone-600 hover:text-red-700 disabled:opacity-50">
                 {disconnecting ? 'Disconnecting…' : 'Disconnect browser Gmail'}
               </button>
             )}
           </div>
-          {checkingConnection ? (
+          {connection === 'checking' ? (
             <p className="text-xs text-stone-500">Checking Gmail authorization…</p>
+          ) : connection === 'unconfigured' ? (
+            <p role="alert" className="text-xs text-amber-800">{GMAIL_NOT_CONFIGURED}</p>
+          ) : connection === 'failed' ? (
+            <p role="alert" className="text-xs text-red-700">
+              Could not check your Gmail connection.{' '}
+              <button type="button" className="underline" onClick={() => setCheckAttempt((n) => n + 1)}>Try again</button>
+            </p>
           ) : connectedGoogleAccount?.email === loginEmail ? (
             <p className="flex items-center gap-1.5 text-xs text-emerald-700">
               <CheckCircle2 className="h-3.5 w-3.5" /> Gmail authorized
@@ -183,10 +193,14 @@ export function EmailSidebar() {
             <GmailAuthorization
               key={loginEmail}
               email={loginEmail}
-              onSuccess={setConnectedGoogleAccount}
-              onError={setError}
+              onSuccess={(account) => {
+                setGmailError('');
+                setConnectedGoogleAccount(account);
+              }}
+              onError={setGmailError}
             />
           )}
+          {gmailError && <p role="alert" className="text-xs text-red-700">{gmailError}</p>}
           <p className="text-xs leading-relaxed text-stone-700">
             Gmail access lets WeCertify send the certificate emails you initiate.{' '}
             <a href="/privacy" target="_blank" rel="noopener noreferrer" className="font-medium text-primary-800 underline underline-offset-2">
@@ -216,10 +230,10 @@ export function EmailSidebar() {
           />}
         </div>
 
-        <div className="p-3 bg-primary-50 border border-primary-200 rounded-lg">
-          <p className="text-xs font-medium text-primary-800 mb-2">Template Variables</p>
-          <p className="text-xs text-primary-600 mb-3">
-            Click to insert <code className="bg-white px-1 rounded border border-primary-200">{'{{column}}'}</code> at cursor
+        <div className="border-y border-stone-200 py-3">
+          <p className="text-xs font-medium text-stone-800 mb-2">Template Variables</p>
+          <p className="text-xs text-stone-600 mb-3">
+            Click to insert <code className="font-mono">{'{{column}}'}</code> at cursor
           </p>
           <div className="flex flex-wrap gap-1.5">
             {csvHeaders.map((header) => (
@@ -228,7 +242,7 @@ export function EmailSidebar() {
                 type="button"
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => insertVariable(header)}
-                className="px-2.5 py-1 text-xs bg-white text-slate-700 border border-slate-300 rounded-md hover:bg-slate-50 hover:border-slate-400 transition-colors cursor-pointer active:scale-95"
+                className="px-1 py-1 text-xs text-stone-700 underline underline-offset-4 hover:text-stone-900 transition-colors cursor-pointer"
               >
                 {header}
               </button>

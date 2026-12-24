@@ -46,6 +46,7 @@ export function getAllGoogleFonts(): Font[] {
 }
 
 export function loadGoogleFont(family: string, weight = 400, italic = false): boolean {
+  if (isGenericFontFamily(family)) return true;
   const [face] = normalizeFontRequests([{ family, weight, italic }]);
   if (!face) return false;
   const known = requestedFaces.get(face.family) ?? [];

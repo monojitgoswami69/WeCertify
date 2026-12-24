@@ -255,7 +255,7 @@ export function BackgroundBatchPanel({
 
       {error && <p role="alert" className="text-xs text-red-700">{error}</p>}
       {mailOption && mailOption !== 'none' && !hasActiveBatch && !attachmentOptionAllows(mailOption, { attachPdf, attachPng }) &&
-        <label className="block text-xs">Attachment for this batch <select value={choice} onChange={e => setChoice(e.target.value as typeof choice)}>
+        <label className="block text-xs">Attachment for this batch <select className="mt-1 block w-full rounded-lg border border-stone-300 bg-white px-3 py-2" value={choice} onChange={e => setChoice(e.target.value as typeof choice)}>
           <option value="">Choose a format</option>
           {mailOption !== 'png-only' && <option value="pdf">PDF</option>}
           {mailOption !== 'pdf-only' && <option value="png">PNG</option>}
@@ -263,7 +263,7 @@ export function BackgroundBatchPanel({
       {pollError && <p role="status" className="text-xs text-amber-800">Delivery status is temporarily unavailable. Checking again…</p>}
 
       {batch && (
-        <div className="border-t border-stone-200/70 pt-2 space-y-1.5 text-xs">
+        <div className="animate-smooth-fade border-t border-stone-200/70 pt-2 space-y-1.5 text-xs tabular-nums">
           <p role="status" className="font-semibold text-slate-800">{STATUS_LABELS[batch.status]}</p>
           <p className="text-stone-700">
             This batch: {batch.counts.accepted} / {batch.totalItems} accepted by Gmail

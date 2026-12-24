@@ -1,6 +1,11 @@
 @import "tailwindcss";
 
 @theme {
+  --radius-sm: 0.375rem;
+  --radius-md: 0.625rem;
+  --radius-lg: 0.75rem;
+  --radius-xl: 1rem;
+  --radius-2xl: 1.25rem;
   --font-sans: var(--ui);
   --color-app-background: #fff;
   --color-app-header: var(--soft);
@@ -95,21 +100,27 @@ body {
   scrollbar-color: #d3d3db transparent;
 }
 
-/* Quiet mouse focus, crisp keyboard focus rings */
-input:focus:not(:focus-visible),
-select:focus:not(:focus-visible),
-textarea:focus:not(:focus-visible),
-button:focus:not(:focus-visible) {
-  outline: none;
-}
+@media (forced-colors: none) {
+  :is(input, select, textarea, button, a, [tabindex="0"]):focus {
+    outline: none;
+  }
 
-input:focus-visible,
-select:focus-visible,
-textarea:focus-visible,
-button:focus-visible,
-a:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+  :is(input, select, textarea):focus {
+    border-color: var(--ink);
+  }
+
+  :is(button, [role="region"][tabindex="0"], input[type="range"]):focus-visible {
+    box-shadow: inset 0 -2px currentColor;
+  }
+
+  input[type="checkbox"]:focus-visible {
+    box-shadow: 0 3px currentColor;
+  }
+
+  a:focus-visible {
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+  }
 }
 
 .cursor-crosshair {
@@ -127,6 +138,67 @@ a:focus-visible {
 .brick-btn-soft { background: var(--soft); color: var(--ink); }
 .brick-btn-soft:hover:not(:disabled) { background: var(--line); }
 .brick-btn-dark:active:not(:disabled), .brick-btn-soft:active:not(:disabled) { transform: translateY(1px); }
+
+.ui-popover {
+  border-radius: 1rem;
+  box-shadow: 0 4px 10px rgb(25 23 40 / 5%), 0 16px 40px rgb(25 23 40 / 11%);
+}
+
+.ui-dialog:not(img) {
+  border-radius: 1.375rem;
+  box-shadow: 0 18px 64px rgb(18 16 36 / 20%);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :where(button, a, input, select, textarea):not([class*="transition"]) {
+    transition: background-color 150ms, color 150ms, border-color 150ms;
+  }
+
+  .ui-disclosure {
+    display: grid;
+    grid-template-rows: 1fr;
+    transition: grid-template-rows 200ms ease, opacity 160ms ease;
+  }
+
+  .ui-disclosure[data-presence="closing"] {
+    grid-template-rows: 0fr;
+    overflow: clip;
+  }
+
+  .ui-disclosure[data-presence="open"] {
+    animation: revealContents 200ms;
+  }
+
+  @keyframes revealContents {
+    from, to { overflow: clip; }
+  }
+
+  .ui-overlay, .ui-popover, .ui-dialog, dialog.ui-dialog::backdrop {
+    transition: opacity 180ms ease, scale 210ms cubic-bezier(.2,.8,.2,1);
+  }
+
+  [data-presence="closing"], [data-presence="closing"] > .ui-dialog,
+  dialog[data-presence="closing"]::backdrop {
+    transition-duration: 140ms;
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  :is(.ui-dialog, .ui-popover)[data-presence="closing"],
+  [data-presence="closing"] > .ui-dialog {
+    scale: .975;
+  }
+
+  @starting-style {
+    .ui-disclosure { grid-template-rows: 0fr; opacity: 0; }
+    .ui-overlay, .ui-popover, .ui-dialog, dialog.ui-dialog::backdrop {
+      opacity: 0;
+    }
+    .ui-popover, .ui-dialog {
+      scale: .965;
+    }
+  }
+}
 
 /* Floating voxel stickers */
 .voxel-sticker {
@@ -172,19 +244,8 @@ a:focus-visible {
   to { opacity: 1; }
 }
 
-@keyframes modalZoomIn {
-  from { opacity: 0; transform: scale(0.97); }
-  to { opacity: 1; transform: scale(1); }
-}
-
-@keyframes slideDownSubtle {
-  from { opacity: 0; transform: translateY(-3px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-
 .animate-fade-in { animation: fadeIn 0.2s cubic-bezier(0.16, 1, 0.3, 1) both; }
 .animate-smooth-fade { animation: smoothFade 0.18s ease-out both; }
-.animate-modal-zoom { animation: modalZoomIn 0.18s cubic-bezier(0.16, 1, 0.3, 1) both; }
 
 .animate-in {
   animation-duration: 0.18s;
@@ -193,8 +254,6 @@ a:focus-visible {
 }
 
 .fade-in, .fade-in-25 { animation-name: smoothFade; }
-.zoom-in-95 { animation-name: modalZoomIn; }
-.slide-in-from-top-1 { animation-name: slideDownSubtle; }
 
 /* Prose styles for email preview */
 .prose {
@@ -306,8 +365,7 @@ a:focus-visible {
   .verify-cross-draw-2,
   .verify-row-animate,
   .animate-fade-in,
-  .animate-smooth-fade,
-  .animate-modal-zoom {
+  .animate-smooth-fade {
     animation: none !important;
     stroke-dashoffset: 0 !important;
     opacity: 1 !important;

@@ -1,10 +1,13 @@
 'use client';
 
+import { useConfirmation } from '../../components/ui/useConfirmation';
+
+import { Presence } from '../../components/ui/Presence';
 import { useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { Mail } from 'lucide-react';
 import type { DeliverySummary, UnconfirmedRecipient } from '../api/dashboard/route';
-import { apiFetch, EmailDeliveryBlockedError, EmailRateLimitError, EmailUnconfirmedError, IssuanceAccessRequiredError, fetchEventDesign, getGoogleConnection, reviewCertificateMail, sendEmailV2 } from '../../lib/api-client';
+import { apiFetch, EmailDeliveryBlockedError, EmailRateLimitError, EmailUnconfirmedError, IssuanceAccessRequiredError, fetchEventDesign, getGoogleConnection, GMAIL_NOT_CONFIGURED, reviewCertificateMail, sendEmailV2 } from '../../lib/api-client';
 import { IssuedArtworkUnavailableError, prepareIssuedEmail } from '../../lib/issued-certificate';
 import { issuedMailFormats } from '../../lib/mail-preferences';
 import { fetchEventParticipants } from '../../lib/api-client';
@@ -25,6 +28,7 @@ interface EventMailQueueProps {
 }
 
 export function EventMailQueue({ eventId, senderEmail, onChange: refreshTable }: EventMailQueueProps) {
+  const { ask, confirmation } = useConfirmation();
   const [counts, setCounts] = useState<DeliverySummary | null>(null);
   const [unknown, setUnknown] = useState<UnconfirmedRecipient[]>([]);
   const [reviewPage, setReviewPage] = useState(0);
@@ -76,11 +80,13 @@ export function EventMailQueue({ eventId, senderEmail, onChange: refreshTable }:
     try {
       const [design, gmail, roster] = await Promise.allSettled([fetchEventDesign(eventId, timeout), getGoogleConnection(timeout), loadSummary(0)]);
       if (roster.status === 'rejected') throw roster.reason;
-      setGmailState(gmail.status === 'fulfilled' ? gmail.value ? 'ready' : 'needs-authorization' : 'unavailable');
+      if (gmail.status === 'rejected' || !gmail.value.configured) setGmailState('unavailable');
+      else setGmailState(gmail.value.account ? 'ready' : 'needs-authorization');
       if (design.status === 'rejected') throw design.reason;
       if (!design.value.design || !design.value.event.designLocked) throw new Error('The original certificate design is unavailable.');
       setDesignResponse(design.value);
       if (gmail.status === 'rejected') setNotice('Could not check your Gmail connection. Refresh delivery status and try again.');
+      else if (!gmail.value.configured) setNotice(GMAIL_NOT_CONFIGURED);
     } catch (error) {
       setDesignResponse(null);
       setNotice(error instanceof Error ? error.message : 'Could not load this event’s email preferences.');
@@ -105,7 +111,7 @@ export function EventMailQueue({ eventId, senderEmail, onChange: refreshTable }:
       const rows = await fetchEventParticipants(eventId);
       const ready = rows.filter(row => row.recipientEmail && row.status !== 'revoked' && row.renderFields && (row.mailStatus === 'pending' || row.mailStatus === 'failed'));
       if (stop.current || !ready.length) return;
-      if (!window.confirm(`Send ${ready.length} pending or failed ${ready.length === 1 ? 'certificate email' : 'certificate emails'} from your connected Gmail account?`)) return;
+      if (!await ask('Send remaining emails', `Send ${ready.length} pending or failed ${ready.length === 1 ? 'certificate email' : 'certificate emails'} from your connected Gmail account?`)) return;
       for (const row of ready) {
         if (stop.current) break;
         setNotice(`Processing ${completed + 1} of ${ready.length} · ${row.recipientName}`);
@@ -179,7 +185,7 @@ export function EventMailQueue({ eventId, senderEmail, onChange: refreshTable }:
     const prompt = found ? `Confirm you found this certificate email for ${row.recipientEmail} in Gmail Sent.`
       : row.mailPriorAccepted ? `Confirm you could not find this resend for ${row.recipientEmail} in Gmail Sent. The previous acceptance will be kept.`
       : `Confirm you checked Gmail Sent for ${row.recipientEmail} and are comfortable making this certificate eligible to send.`;
-    if (!window.confirm(prompt)) return;
+    if (!await ask(found ? 'Mark as sent' : row.mailPriorAccepted ? 'Keep previous acceptance' : 'Allow send', prompt)) return;
     setReviewing(row.id);
     try {
       const status = await reviewCertificateMail(row.id, row.mailVersion, found);
@@ -199,12 +205,13 @@ export function EventMailQueue({ eventId, senderEmail, onChange: refreshTable }:
   const { attachPdf, attachPng } = issuedMailFormats(preferences);
   const formatList = [attachPdf && 'PDF', attachPng && 'PNG'].filter(Boolean).join(', ');
   return <section aria-label="Certificate email delivery" className="space-y-3 border-b border-app-border pb-4">
+    {confirmation}
     <button type="button" aria-expanded={open} disabled={running || loading} onClick={() => { if (open) setOpen(false); else void openQueue(); }}
-      className="inline-flex items-center gap-2 text-sm font-semibold text-slate-900 underline underline-offset-4 disabled:opacity-50">
+      className="inline-flex items-center gap-2 rounded-full bg-app-surface px-3 py-2 text-sm font-semibold text-slate-900 hover:bg-stone-200 aria-expanded:bg-stone-900 aria-expanded:text-white disabled:opacity-50">
       <Mail className="h-4 w-4" /> {readyCount > 0 && !open ? `Resume email delivery (${readyCount})` : 'Email delivery'}
     </button>
-    {open && !loading && counts && <p className="text-xs text-stone-700">{counts.pending} awaiting send · {counts.failed} failed · {counts.accepted} accepted by Gmail · {counts.sending} in flight · {counts.unknown} unconfirmed</p>}
-    {open && <>
+    <Presence>{open && <div className="ui-disclosure"><div className="min-h-0 overflow-hidden space-y-3">
+      {!loading && counts && <p className="text-xs text-stone-700">{counts.pending} awaiting send · {counts.failed} failed · {counts.accepted} accepted by Gmail · {counts.sending} in flight · {counts.unknown} unconfirmed</p>}
       {loading && <p role="status" className="text-sm text-stone-600">Checking delivery status and Gmail authorization…</p>}
       {blocked > 0 && <p className="text-sm text-amber-800">{blocked} {blocked === 1 ? 'recipient is' : 'recipients are'} missing saved certificate data required to send.</p>}
       {readyCount > 0 && <p className="text-sm text-stone-700">Keep this tab open while sending. You can return here to resume emails that are still awaiting send.</p>}
@@ -265,6 +272,6 @@ export function EventMailQueue({ eventId, senderEmail, onChange: refreshTable }:
           <button type="button" disabled={(reviewPage + 1) * 15 >= counts.unknown} onClick={() => void loadSummary(reviewPage + 1).catch(() => setNotice('Could not load the next page.'))}>Next</button>
         </nav>}
       </div>}
-    </>}
+    </div></div>}</Presence>
   </section>;
 }

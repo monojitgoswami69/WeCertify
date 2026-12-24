@@ -1,7 +1,8 @@
 'use client';
 
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useLayoutEffect, useState, useEffect, useRef, useCallback } from 'react';
 import { ChevronDown, Pipette, Check } from 'lucide-react';
+import { Presence } from '../ui/Presence';
 
 interface ColorPickerProps {
   value: string;
@@ -238,7 +239,7 @@ export function ColorPicker({
   }, [isOpen, drawSurface]);
 
   // Outside click & dropUp calculation
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (isOpen && containerRef.current) {
       const rect = containerRef.current.getBoundingClientRect();
       const spaceBelow = window.innerHeight - rect.bottom;
@@ -400,9 +401,7 @@ export function ColorPicker({
         }}
         className={`w-full h-[38px] px-2.5 py-1.5 bg-white border flex items-center justify-between gap-2 transition-colors cursor-pointer focus:outline-none ${
           isOpen
-            ? dropUp
-              ? 'rounded-t-none rounded-b-lg border-slate-400 border-t-slate-200 shadow-sm'
-              : 'rounded-b-none rounded-t-lg border-slate-400 border-b-slate-200 shadow-sm'
+            ? 'rounded-lg border-slate-400 shadow-xs'
             : 'rounded-lg border-slate-200 hover:border-slate-300 focus:border-slate-400'
         }`}
         title="Choose color"
@@ -425,137 +424,139 @@ export function ColorPicker({
       </button>
 
       {/* Popover */}
-      {isOpen && (
-        <div
-          className={`absolute z-[100] right-0 ${
-            dropUp
-              ? 'bottom-full mb-0 rounded-t-xl rounded-br-none border border-slate-400'
-              : 'top-full mt-0 rounded-b-xl rounded-tr-none border border-slate-400'
-          } w-64 max-w-[calc(100vw-2rem)] bg-white shadow-xl p-3 space-y-3 animate-in fade-in duration-100`}
-        >
-          {/* 2D Saturation / Value Surface via Retina Canvas */}
+      <Presence>
+        {isOpen && (
           <div
-            ref={satValBoxRef}
-            onPointerDown={handleSatValPointerDown}
-            className="relative w-full h-32 select-none touch-none cursor-crosshair"
+            className={`ui-popover absolute z-[100] right-0 ${
+              dropUp
+                ? 'bottom-full mb-1.5 origin-bottom-right border border-slate-200'
+                : 'top-full mt-1.5 origin-top-right border border-slate-200'
+            } w-64 max-w-[calc(100vw-2rem)] bg-white p-3 space-y-3`}
           >
-            <canvas
-              ref={canvasRef}
-              className="w-full h-full block rounded-lg pointer-events-none"
-            />
-            {/* Pointer Thumb (circular ring with subtle drop shadow) */}
+            {/* 2D Saturation / Value Surface via Retina Canvas */}
             <div
-              className="w-4 h-4 rounded-full border-2 border-white shadow-[0_1px_4px_rgba(0,0,0,0.5)] absolute -translate-x-1/2 -translate-y-1/2 pointer-events-none transition-transform duration-75"
-              style={{
-                left: `${Math.max(0, Math.min(100, sat * 100))}%`,
-                top: `${Math.max(0, Math.min(100, (1 - val) * 100))}%`,
-                backgroundColor: currentHexDisplay,
-              }}
-            />
-          </div>
-
-          {/* Hue Rainbow Slider */}
-          <div className="relative flex items-center px-0.5">
-            <div
-              ref={hueSliderRef}
-              onPointerDown={handleHuePointerDown}
-              className="w-full h-3 rounded-full relative cursor-pointer select-none touch-none shadow-[inset_0_1px_2px_rgba(0,0,0,0.15)] ring-1 ring-black/5"
-              style={{
-                background:
-                  'linear-gradient(to right, #ff0000 0%, #ffff00 17%, #00ff00 33%, #00ffff 50%, #0000ff 67%, #ff00ff 83%, #ff0000 100%)',
-              }}
+              ref={satValBoxRef}
+              onPointerDown={handleSatValPointerDown}
+              className="relative w-full h-32 select-none touch-none cursor-crosshair"
             >
-              {/* Hue Thumb */}
+              <canvas
+                ref={canvasRef}
+                className="w-full h-full block rounded-lg pointer-events-none"
+              />
+              {/* Pointer Thumb (circular ring with subtle drop shadow) */}
               <div
-                className="w-4 h-4 rounded-full bg-white border border-slate-300 shadow-md absolute top-1/2 -translate-y-1/2 -translate-x-1/2 pointer-events-none ring-2 ring-white/50"
+                className="w-4 h-4 rounded-full border-2 border-white shadow-[0_1px_4px_rgba(0,0,0,0.5)] absolute -translate-x-1/2 -translate-y-1/2 pointer-events-none transition-transform duration-75"
                 style={{
-                  left: `${(hue / 360) * 100}%`,
+                  left: `${Math.max(0, Math.min(100, sat * 100))}%`,
+                  top: `${Math.max(0, Math.min(100, (1 - val) * 100))}%`,
+                  backgroundColor: currentHexDisplay,
                 }}
               />
             </div>
-          </div>
 
-          {/* Controls Row: EXACT SAME HEIGHT (h-8 = 32px) FOR ALL ELEMENTS */}
-          <div className="flex items-center gap-2 pt-0.5">
-            {/* 1. Color Preview Swatch (Razor-sharp inset ring, NO blurry shadows) */}
-            <div
-              className="w-8 h-8 rounded-lg ring-1 ring-inset ring-black/10 flex-shrink-0"
-              style={{ backgroundColor: value }}
-              title={currentHexDisplay}
-            />
-
-            {/* 2. Eyedropper Button (h-8) */}
-            {hasEyeDropper && (
-              <button
-                type="button"
-                onClick={handlePickEyeDropper}
-                className="w-8 h-8 flex items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-50 transition-colors cursor-pointer flex-shrink-0"
-                title="Sample color from screen"
+            {/* Hue Rainbow Slider */}
+            <div className="relative flex items-center px-0.5">
+              <div
+                ref={hueSliderRef}
+                onPointerDown={handleHuePointerDown}
+                className="w-full h-3 rounded-full relative cursor-pointer select-none touch-none shadow-[inset_0_1px_2px_rgba(0,0,0,0.15)] ring-1 ring-black/5"
+                style={{
+                  background:
+                    'linear-gradient(to right, #ff0000 0%, #ffff00 17%, #00ff00 33%, #00ffff 50%, #0000ff 67%, #ff00ff 83%, #ff0000 100%)',
+                }}
               >
-                <Pipette className="w-3.5 h-3.5 stroke-[1.75]" />
-              </button>
-            )}
+                {/* Hue Thumb */}
+                <div
+                  className="w-4 h-4 rounded-full bg-white border border-slate-300 shadow-md absolute top-1/2 -translate-y-1/2 -translate-x-1/2 pointer-events-none ring-2 ring-white/50"
+                  style={{
+                    left: `${(hue / 360) * 100}%`,
+                  }}
+                />
+              </div>
+            </div>
 
-            {/* 3. HEX Input Box (h-8 height) */}
-            <div className="flex-1 h-8 flex items-center bg-slate-50 border border-slate-200 rounded-lg px-2.5 focus-within:border-slate-400 focus-within:bg-white transition-colors">
-              <span className="font-mono text-xs text-slate-400 font-semibold mr-1.5 select-none">#</span>
-              <input
-                type="text"
-                value={hexInput}
-                maxLength={6}
-                onChange={(e) => handleHexChange(e.target.value)}
-                onBlur={handleHexBlur}
-                className="w-full bg-transparent font-mono text-xs font-semibold text-slate-800 uppercase focus:outline-none tracking-wider"
-                placeholder="000000"
+            {/* Controls Row: EXACT SAME HEIGHT (h-8 = 32px) FOR ALL ELEMENTS */}
+            <div className="flex items-center gap-2 pt-0.5">
+              {/* 1. Color Preview Swatch (Razor-sharp inset ring, NO blurry shadows) */}
+              <div
+                className="w-8 h-8 rounded-lg ring-1 ring-inset ring-black/10 flex-shrink-0"
+                style={{ backgroundColor: value }}
+                title={currentHexDisplay}
               />
+
+              {/* 2. Eyedropper Button (h-8) */}
+              {hasEyeDropper && (
+                <button
+                  type="button"
+                  onClick={handlePickEyeDropper}
+                  className="w-8 h-8 flex items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-50 transition-colors cursor-pointer flex-shrink-0"
+                  title="Sample color from screen"
+                >
+                  <Pipette className="w-3.5 h-3.5 stroke-[1.75]" />
+                </button>
+              )}
+
+              {/* 3. HEX Input Box (h-8 height) */}
+              <div className="flex-1 h-8 flex items-center bg-slate-50 border border-slate-200 rounded-lg px-2.5 focus-within:border-slate-400 focus-within:bg-white transition-colors">
+                <span className="font-mono text-xs text-slate-400 font-semibold mr-1.5 select-none">#</span>
+                <input
+                  type="text"
+                  value={hexInput}
+                  maxLength={6}
+                  onChange={(e) => handleHexChange(e.target.value)}
+                  onBlur={handleHexBlur}
+                  className="w-full bg-transparent font-mono text-xs font-semibold text-slate-800 uppercase focus:outline-none tracking-wider"
+                  placeholder="000000"
+                />
+              </div>
+            </div>
+
+            {/* Curated Swatches (Razor-sharp inset rings, NO blurry drop shadows) */}
+            <div className="pt-2 border-t border-slate-100">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2">
+                Classic Inks & Tones
+              </div>
+              <div className="grid grid-cols-6 gap-2">
+                {PRESET_SWATCHES.map((swatch) => {
+                  const isSelected = currentHexDisplay === swatch.hex.toUpperCase();
+                  const isDark =
+                    swatch.hex === '#000000' ||
+                    swatch.hex === '#0F172A' ||
+                    swatch.hex === '#1E3A8A' ||
+                    swatch.hex === '#064E3B' ||
+                    swatch.hex === '#78350F' ||
+                    swatch.hex === '#881337';
+
+                  return (
+                    <button
+                      key={swatch.hex}
+                      type="button"
+                      onClick={() => {
+                        onStartEdit?.();
+                        onChange(swatch.hex);
+                        onFinishEdit?.();
+                      }}
+                      title={`${swatch.name} (${swatch.hex})`}
+                      className={`group relative w-7 h-7 rounded-lg ring-1 ring-inset ring-black/10 flex items-center justify-center transition-transform hover:scale-105 active:scale-95 cursor-pointer ${
+                        isSelected ? 'ring-2 ring-slate-900 ring-offset-2 scale-105' : ''
+                      }`}
+                      style={{ backgroundColor: swatch.hex }}
+                    >
+                      {isSelected && (
+                        <Check
+                          className={`w-3.5 h-3.5 stroke-[2.5] ${
+                            isDark ? 'text-white' : 'text-slate-900'
+                          }`}
+                        />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
-
-          {/* Curated Swatches (Razor-sharp inset rings, NO blurry drop shadows) */}
-          <div className="pt-2 border-t border-slate-100">
-            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2">
-              Classic Inks & Tones
-            </div>
-            <div className="grid grid-cols-6 gap-2">
-              {PRESET_SWATCHES.map((swatch) => {
-                const isSelected = currentHexDisplay === swatch.hex.toUpperCase();
-                const isDark =
-                  swatch.hex === '#000000' ||
-                  swatch.hex === '#0F172A' ||
-                  swatch.hex === '#1E3A8A' ||
-                  swatch.hex === '#064E3B' ||
-                  swatch.hex === '#78350F' ||
-                  swatch.hex === '#881337';
-
-                return (
-                  <button
-                    key={swatch.hex}
-                    type="button"
-                    onClick={() => {
-                      onStartEdit?.();
-                      onChange(swatch.hex);
-                      onFinishEdit?.();
-                    }}
-                    title={`${swatch.name} (${swatch.hex})`}
-                    className={`group relative w-7 h-7 rounded-lg ring-1 ring-inset ring-black/10 flex items-center justify-center transition-transform hover:scale-105 active:scale-95 cursor-pointer ${
-                      isSelected ? 'ring-2 ring-slate-900 ring-offset-2 scale-105' : ''
-                    }`}
-                    style={{ backgroundColor: swatch.hex }}
-                  >
-                    {isSelected && (
-                      <Check
-                        className={`w-3.5 h-3.5 stroke-[2.5] ${
-                          isDark ? 'text-white' : 'text-slate-900'
-                        }`}
-                      />
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-      )}
+        )}
+      </Presence>
     </div>
   );
 }

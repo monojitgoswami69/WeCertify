@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import { useLayoutEffect, useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { Search, X, ChevronDown, Check, Loader2 } from 'lucide-react';
 import type { FontCategory, Font } from '../../types';
 import {
@@ -11,6 +11,7 @@ import {
   getAllGoogleFonts,
 } from '../../lib/font-loader';
 import { useAppStore } from '../../store/useAppStore';
+import { Presence } from '../ui/Presence';
 
 interface FontSelectorProps {
   value: string;
@@ -91,7 +92,7 @@ export function FontSelector({ value, onChange, onPreview, className = '' }: Fon
   const searchInputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (isOpen && containerRef.current) {
       const rect = containerRef.current.getBoundingClientRect();
       const spaceBelow = window.innerHeight - rect.bottom;
@@ -233,9 +234,7 @@ export function FontSelector({ value, onChange, onPreview, className = '' }: Fon
         onClick={() => setIsOpen(!isOpen)}
         className={`w-full px-3 py-2 text-sm text-left bg-white border flex items-center justify-between gap-2 transition-colors ${
           isOpen
-            ? dropUp
-              ? 'rounded-t-none rounded-b-lg border-slate-400 border-t-slate-200 shadow-sm'
-              : 'rounded-b-none rounded-t-lg border-slate-400 border-b-slate-200 shadow-sm'
+            ? 'rounded-lg border-slate-400 shadow-xs'
             : 'rounded-lg border-slate-200 hover:border-slate-300 focus:outline-none focus:border-slate-400'
         }`}
       >
@@ -245,81 +244,83 @@ export function FontSelector({ value, onChange, onPreview, className = '' }: Fon
         <ChevronDown className={`w-4 h-4 text-slate-400 transition-transform duration-150 ${isOpen ? 'rotate-180' : ''}`} />
       </button>
 
-      {isOpen && (
-        <div
-          className={`absolute z-[100] left-0 right-0 bg-white shadow-xl overflow-hidden ${
-            dropUp
-              ? 'bottom-full mb-0 rounded-t-lg rounded-b-none border-x border-t border-slate-400'
-              : 'top-full mt-0 rounded-b-lg rounded-t-none border-x border-b border-slate-400'
-          }`}
-          onMouseLeave={() => onPreview?.(null)}
-        >
-          <div className="p-2 border-b border-slate-100">
-            <div className="relative">
-              <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-              <input
-                ref={searchInputRef}
-                type="text"
-                value={search}
-                onChange={(e) => handleSearchChange(e.target.value)}
-                placeholder="Search fonts..."
-                className="w-full pl-8 pr-8 py-1.5 text-sm border border-slate-200 rounded-md focus:outline-none focus:ring-0 focus:border-slate-400"
-              />
-              {search && (
+      <Presence>
+        {isOpen && (
+          <div
+            className={`ui-popover absolute z-[100] left-0 right-0 bg-white overflow-hidden ${
+              dropUp
+                ? 'bottom-full mb-1.5 origin-bottom border border-slate-200'
+                : 'top-full mt-1.5 origin-top border border-slate-200'
+            }`}
+            onMouseLeave={() => onPreview?.(null)}
+          >
+            <div className="p-2 border-b border-slate-100">
+              <div className="relative">
+                <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+                <input
+                  ref={searchInputRef}
+                  type="text"
+                  value={search}
+                  onChange={(e) => handleSearchChange(e.target.value)}
+                  placeholder="Search fonts..."
+                  className="w-full pl-8 pr-8 py-1.5 text-sm border border-slate-200 rounded-md focus:outline-none focus:ring-0 focus:border-slate-400"
+                />
+                {search && (
+                  <button
+                    type="button"
+                    onClick={() => handleSearchChange('')}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 text-slate-400 hover:text-slate-600"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="p-2 border-b border-slate-100 flex flex-wrap gap-1">
+              {CATEGORIES.map((cat) => (
                 <button
+                  key={cat.value}
                   type="button"
-                  onClick={() => handleSearchChange('')}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 text-slate-400 hover:text-slate-600"
+                  onClick={() => handleCategoryChange(cat.value)}
+                  className={`px-2 py-0.5 text-xs font-medium rounded transition-colors ${
+                    category === cat.value ? 'bg-primary-600 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  }`}
                 >
-                  <X className="w-3.5 h-3.5" />
+                  {cat.label}
                 </button>
+              ))}
+            </div>
+
+            <div
+              ref={listRef}
+              className="overflow-y-auto"
+              style={{ height: Math.min(listHeight, Math.max(ITEM_HEIGHT, totalHeight)) }}
+              onScroll={handleScroll}
+            >
+              {filteredFonts.length === 0 ? (
+                <div className="p-4 text-center text-sm text-slate-500">No fonts found</div>
+              ) : (
+                <div style={{ height: totalHeight, position: 'relative' }}>
+                  {visibleFonts.map((font, i) => (
+                    <FontOption
+                      key={font.family}
+                      font={font}
+                      isSelected={font.family === value}
+                      onSelect={() => handleSelect(font)}
+                      onHover={() => onPreview?.(font.family)}
+                      style={{
+                        top: (startIndex + i) * ITEM_HEIGHT,
+                        height: ITEM_HEIGHT,
+                      }}
+                    />
+                  ))}
+                </div>
               )}
             </div>
           </div>
-
-          <div className="p-2 border-b border-slate-100 flex flex-wrap gap-1">
-            {CATEGORIES.map((cat) => (
-              <button
-                key={cat.value}
-                type="button"
-                onClick={() => handleCategoryChange(cat.value)}
-                className={`px-2 py-0.5 text-xs font-medium rounded transition-colors ${
-                  category === cat.value ? 'bg-primary-600 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                }`}
-              >
-                {cat.label}
-              </button>
-            ))}
-          </div>
-
-          <div
-            ref={listRef}
-            className="overflow-y-auto"
-            style={{ height: Math.min(listHeight, Math.max(ITEM_HEIGHT, totalHeight)) }}
-            onScroll={handleScroll}
-          >
-            {filteredFonts.length === 0 ? (
-              <div className="p-4 text-center text-sm text-slate-500">No fonts found</div>
-            ) : (
-              <div style={{ height: totalHeight, position: 'relative' }}>
-                {visibleFonts.map((font, i) => (
-                  <FontOption
-                    key={font.family}
-                    font={font}
-                    isSelected={font.family === value}
-                    onSelect={() => handleSelect(font)}
-                    onHover={() => onPreview?.(font.family)}
-                    style={{
-                      top: (startIndex + i) * ITEM_HEIGHT,
-                      height: ITEM_HEIGHT,
-                    }}
-                  />
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
+        )}
+      </Presence>
     </div>
   );
 }

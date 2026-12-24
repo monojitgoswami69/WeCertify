@@ -5,6 +5,7 @@ import { Loader2, ShieldCheck } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import { selectRecipientName } from '../../lib/batch-review';
 import { singleRecipientEmail } from '../../lib/mail-preferences';
+import { Presence } from '../ui/Presence';
 import { BatchReviewDialog } from '../modals/BatchReviewDialog';
 import { DraftSessionContext, registerReviewedBatch } from './useBatchRegistration';
 
@@ -36,7 +37,7 @@ export function ReviewBatchButton() {
 
   return <>
     {!!csvData.length && <label className="block text-xs font-semibold">Public recipient name
-      <select value={nameColumn} disabled={issuanceStarted || isBatchRegistering} onChange={e => useAppStore.setState({ nameColumn: e.target.value })} className="block w-full py-2">
+      <select value={nameColumn} disabled={issuanceStarted || isBatchRegistering} onChange={e => useAppStore.setState({ nameColumn: e.target.value })} className="mt-1 block w-full rounded-lg border border-stone-200 bg-white px-3 py-2 text-sm font-normal">
         <option value="">Choose a roster column</option>
         {csvHeaders.map(header => <option key={header}>{header}</option>)}
       </select>
@@ -46,10 +47,10 @@ export function ReviewBatchButton() {
       {isBatchRegistering ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />}
       {isBatchRegistering ? 'Issuing certificates…' : issuanceStarted ? 'Review remaining certificates' : 'Review batch'}
     </button>
-    {review?.snapshot.templateImage && <BatchReviewDialog
+    <Presence>{review?.snapshot.templateImage && <BatchReviewDialog
       title={`Review batch · ${review.snapshot.eventName.trim() || 'General Event'}`}
       template={review.snapshot.templateImage} layout={review.layout} records={review.records}
       cleaning={review.snapshot.csvReview} onClose={() => setReview(null)}
-       onIssue={(selected) => registerReviewedBatch(review.snapshot, selected, session!)} />}
+       onIssue={(selected) => registerReviewedBatch(review.snapshot, selected, session!)} />}</Presence>
   </>;
 }

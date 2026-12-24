@@ -43,20 +43,21 @@ export function EmailPreviewPane() {
   }
 
   return (
-    <div className="flex-1 flex flex-col bg-slate-100 overflow-hidden">
-      <div className="bg-white border-b border-slate-200 px-6 py-4">
+    <div className="flex-1 flex flex-col bg-white overflow-hidden">
+      <div className="border-b border-stone-200 px-6 py-4">
         <div className="flex items-center justify-between">
           <div>
             <h2 className="text-lg font-semibold text-slate-800">Email Preview</h2>
             <p className="text-sm text-slate-500">Using data from first CSV row</p>
           </div>
 
-          <div className="flex bg-slate-100 p-1 rounded-lg">
+          <div className="flex items-center gap-2">
             <button
               onClick={() => setViewType('plain')}
-              className={`px-3 py-1.5 text-sm font-medium rounded-md transition-all ${
+              aria-pressed={viewType === 'plain'}
+              className={`rounded-full px-3 py-1.5 text-sm font-medium transition-colors ${
                 viewType === 'plain'
-                  ? 'bg-white text-slate-800 shadow-sm'
+                  ? 'bg-stone-100 text-stone-900'
                   : 'text-slate-500 hover:text-slate-700'
               }`}
             >
@@ -64,9 +65,10 @@ export function EmailPreviewPane() {
             </button>
             <button
               onClick={() => setViewType('html')}
-              className={`flex items-center gap-1 px-3 py-1.5 text-sm font-medium rounded-md transition-all ${
+              aria-pressed={viewType === 'html'}
+              className={`flex items-center gap-1 rounded-full px-3 py-1.5 text-sm font-medium transition-colors ${
                 viewType === 'html'
-                  ? 'bg-white text-slate-800 shadow-sm'
+                  ? 'bg-stone-100 text-stone-900'
                   : 'text-slate-500 hover:text-slate-700'
               }`}
             >
@@ -79,13 +81,13 @@ export function EmailPreviewPane() {
 
       <div className="flex-1 overflow-auto p-6">
         <div className="max-w-2xl mx-auto">
-          <div className="bg-white rounded-xl shadow-lg overflow-hidden border border-slate-200">
-            <div className="bg-gradient-to-r from-slate-50 to-slate-100 border-b border-slate-200 p-5">
+          <div className="overflow-hidden">
+            <div className="border-b border-stone-200 py-5">
               <div className="space-y-3">
                 <div className="flex items-baseline gap-3">
                   <span className="text-sm text-slate-400 w-14">From</span>
                   <div className="flex items-center gap-2">
-                    <div className="w-8 h-8 rounded-lg bg-primary-100 flex items-center justify-center">
+                    <div className="flex items-center justify-center">
                       <Mail className="w-4 h-4 text-primary-600" />
                     </div>
                     <span className="font-medium text-slate-800">
@@ -109,7 +111,7 @@ export function EmailPreviewPane() {
             </div>
 
             {attachments.length > 0 && (
-              <div className="border-b border-slate-200 px-5 py-4 bg-slate-50/50">
+              <div className="border-b border-stone-200 py-4">
                 <div className="flex items-center gap-2 text-sm text-slate-500 mb-3">
                   <Paperclip className="w-4 h-4" />
                   <span className="font-medium">
@@ -120,7 +122,7 @@ export function EmailPreviewPane() {
                   {attachments.map((att, idx) => (
                     <div
                       key={idx}
-                      className="flex items-center gap-2 px-3 py-2 bg-white border border-slate-200 rounded-lg hover:shadow-sm transition-shadow"
+                      className="flex items-center gap-2 py-1"
                     >
                       {att.icon}
                       <div>
@@ -133,7 +135,7 @@ export function EmailPreviewPane() {
               </div>
             )}
 
-            <div className="p-6 min-h-[300px]">
+            <div key={viewType} className="animate-smooth-fade py-6 min-h-[300px]">
               {viewType === 'plain' ? (
                 <pre className="whitespace-pre-wrap font-sans text-slate-700 text-base leading-relaxed">
                   {renderedBodyPlain || '(No content)'}
@@ -143,7 +145,7 @@ export function EmailPreviewPane() {
                   title="HTML email preview"
                   sandbox=""
                   srcDoc={renderedBodyHtml}
-                  className="w-full min-h-[300px] border-0 bg-white"
+                  className="w-full min-h-[300px] rounded-xl border-0 bg-white"
                 />
               ) : (
                 <div className="flex flex-col items-center justify-center h-full text-center py-12">
@@ -156,7 +158,7 @@ export function EmailPreviewPane() {
               )}
             </div>
 
-            <div className="border-t border-slate-100 px-5 py-3 bg-slate-50/50">
+            <div className="border-t border-stone-200 py-3">
               <div className="flex items-center justify-between text-xs text-slate-400">
                 <span>This preview uses data from row 1 of your CSV</span>
                 <div className="flex items-center gap-1">

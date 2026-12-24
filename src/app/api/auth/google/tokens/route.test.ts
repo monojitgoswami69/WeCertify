@@ -1,14 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { POST } from './route';
+import { GET, POST } from './route';
 
-const { getToken, store } = vi.hoisted(() => ({ getToken: vi.fn(), store: vi.fn() }));
+const { configured, connection, getToken, store } = vi.hoisted(() => ({
+  configured: vi.fn(), connection: vi.fn(), getToken: vi.fn(), store: vi.fn(),
+}));
 
 vi.mock('../../../../../lib/accounts', () => ({
   getAuthenticatedUser: async () => ({ userId: crypto.randomUUID(), email: 'sender@example.test', canIssueCertificates: true }),
 }));
 vi.mock('../../../../../lib/google-token-store', () => ({
   createGmailOAuthClient: () => ({ getToken }),
-  gmailConfigured: () => true,
+  gmailConfigured: configured,
+  hasGoogleConnection: connection,
   GMAIL_SEND_SCOPE: 'https://www.googleapis.com/auth/gmail.send',
   storeGoogleCredentials: store,
 }));
@@ -24,6 +27,8 @@ function exchange(origin?: string) {
 describe('Gmail authorization', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    configured.mockReturnValue(true);
+    connection.mockResolvedValue(false);
     getToken.mockResolvedValue({
       tokens: {
         access_token: 'test-access',
@@ -35,6 +40,27 @@ describe('Gmail authorization', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
+  });
+
+  it('reports missing configuration without querying credentials or exchanging a code', async () => {
+    configured.mockReturnValue(false);
+    const response = await GET(new Request('http://localhost:3000/api/auth/google/tokens'));
+    expect(await response.json()).toEqual({ configured: false, account: null });
+    expect(response.headers.get('Cache-Control')).toBe('no-store');
+    expect(connection).not.toHaveBeenCalled();
+    expect((await exchange()).status).toBe(503);
+    expect(getToken).not.toHaveBeenCalled();
+    expect(store).not.toHaveBeenCalled();
+  });
+
+  it('reports the connected account only when a grant exists', async () => {
+    const request = new Request('http://localhost:3000/api/auth/google/tokens');
+    expect(await (await GET(request)).json()).toEqual({ configured: true, account: null });
+    connection.mockResolvedValue(true);
+    const response = await GET(request);
+    expect(await response.json()).toEqual({ configured: true, account: { email: 'sender@example.test' } });
+    expect(response.headers.get('Cache-Control')).toBe('no-store');
+    expect(connection).toHaveBeenCalledWith(expect.objectContaining({ email: 'sender@example.test' }));
   });
 
   it('exchanges codes using either public WeCertify origin during the domain move', async () => {

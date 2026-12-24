@@ -2,6 +2,7 @@
 
 import { SAMPLE_QR_URL } from '../../lib/verification-links';
 import { useState, useRef, useEffect } from 'react';
+import { Presence } from '../ui/Presence';
 import { Trash2, Upload, X } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import { useHistoryStore } from '../../store/useHistoryStore';
@@ -168,6 +169,7 @@ export function QrCustomizer({ activeQr }: QrCustomizerProps) {
   const { boxes, qrZones, updateQrZone, deleteQrZone, setActiveQrId } = useAppStore();
   const { pushState } = useHistoryStore();
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [logoError, setLogoError] = useState<string | null>(null);
 
   const style: QrStyleConfig = activeQr.style || {
     bodyShape: 'smooth',
@@ -222,8 +224,9 @@ export function QrCustomizer({ activeQr }: QrCustomizerProps) {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    setLogoError(null);
     if (!['image/png', 'image/jpeg', 'image/svg+xml'].includes(file.type) || file.size > 2 * 1024 * 1024) {
-      alert('Logo must be a PNG, JPEG or SVG image up to 2 MB.');
+      setLogoError('Logo must be a PNG, JPEG or SVG image up to 2 MB.');
       return;
     }
 
@@ -240,7 +243,7 @@ export function QrCustomizer({ activeQr }: QrCustomizerProps) {
       const logo = canvas.toDataURL('image/png');
       if (logo.length > 700000) throw new Error('Use a smaller QR logo.');
       updateStyle({ logo });
-    } catch { alert('Could not prepare this QR logo. Use a smaller image.'); }
+    } catch { setLogoError('Could not prepare this QR logo. Use a smaller image.'); }
     finally { URL.revokeObjectURL(url); }
   };
 
@@ -266,7 +269,7 @@ export function QrCustomizer({ activeQr }: QrCustomizerProps) {
   const [hoveredEyeDot, setHoveredEyeDot] = useState<QrEyeDotShape | null>(null);
 
   return (
-    <div className="space-y-5 text-stone-900">
+    <div className="animate-smooth-fade space-y-5 text-stone-900">
       {/* Header & Delete */}
       <div className="flex items-center justify-between pb-3 border-b border-stone-200/80">
         <div>
@@ -791,35 +794,38 @@ export function QrCustomizer({ activeQr }: QrCustomizerProps) {
             <Upload className="w-3.5 h-3.5 text-stone-500" />
             <span>Upload Custom Icon / Logo</span>
           </button>
+          {logoError && <p role="alert" className="mt-2 text-xs text-red-600">{logoError}</p>}
         </div>
 
         {/* Center Cutout Shape */}
-        {style.logo && (
-          <div className="pt-2">
-            <span className="block text-xs font-medium text-stone-700 mb-2">
-              Cutout Badge Shape ({CENTER_SHAPES.length} Options)
-            </span>
-            <div className="grid grid-cols-5 gap-2">
-              {CENTER_SHAPES.map(({ id, label }) => {
-                const isSelected = currentCenterShape === id;
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    onClick={() => updateStyle({ centerShape: id })}
-                    className={`py-2 px-1 rounded-xl border text-xs font-medium transition-all text-center truncate cursor-pointer ${
-                      isSelected
-                        ? 'border-stone-900 bg-stone-900 text-white shadow-xs'
-                        : 'border-stone-200/70 bg-stone-50/50 text-stone-700 hover:border-stone-400 hover:bg-stone-100 hover:text-stone-900'
-                    }`}
-                  >
-                    {label}
-                  </button>
-                );
-              })}
+        <Presence>{style.logo && (
+          <div className="ui-disclosure">
+            <div className="min-h-0 overflow-hidden pt-2">
+              <span className="block text-xs font-medium text-stone-700 mb-2">
+                Cutout Badge Shape ({CENTER_SHAPES.length} Options)
+              </span>
+              <div className="grid grid-cols-5 gap-2">
+                {CENTER_SHAPES.map(({ id, label }) => {
+                  const isSelected = currentCenterShape === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => updateStyle({ centerShape: id })}
+                      className={`py-2 px-1 rounded-xl border text-xs font-medium transition-all text-center truncate cursor-pointer ${
+                        isSelected
+                          ? 'border-stone-900 bg-stone-900 text-white shadow-xs'
+                          : 'border-stone-200/70 bg-stone-50/50 text-stone-700 hover:border-stone-400 hover:bg-stone-100 hover:text-stone-900'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
-        )}
+        )}</Presence>
       </div>
 
       {/* 5. Size & Position Coordinates */}

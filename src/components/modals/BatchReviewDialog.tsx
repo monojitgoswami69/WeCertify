@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { showDialog } from '../ui/Presence';
 import { X } from 'lucide-react';
 import { inspectBatchLayout, rankReviewRecords, relatedRecords, type ReviewRecord } from '../../lib/batch-review';
 import type { CsvReviewMetadata } from '../../lib/csv-parser';
@@ -9,6 +10,8 @@ import type { EventLayout } from '../../lib/event-design';
 const PAGE_SIZE = 25;
 
 interface BatchReviewDialogProps {
+  'data-presence'?: string;
+  inert?: boolean;
   title: string;
   records: ReviewRecord[];
   cleaning: CsvReviewMetadata;
@@ -18,8 +21,7 @@ interface BatchReviewDialogProps {
   onIssue: (selected: Set<number>) => Promise<void>;
 }
 
-export function BatchReviewDialog({ title, records, cleaning, template, layout, onClose, onIssue }: BatchReviewDialogProps) {
-  const dialog = useRef<HTMLDialogElement>(null);
+export function BatchReviewDialog({ title, records, cleaning, template, layout, onClose, onIssue, ...presence }: BatchReviewDialogProps) {
   const busyRef = useRef(false);
   const [issuing, setIssuing] = useState(false);
   const [scan, setScan] = useState<Awaited<ReturnType<typeof inspectBatchLayout>> | null>(null);
@@ -31,7 +33,6 @@ export function BatchReviewDialog({ title, records, cleaning, template, layout, 
   const [sampleUrl, setSampleUrl] = useState<string | null>(null);
   const [sampleError, setSampleError] = useState(false);
 
-  useEffect(() => { dialog.current?.showModal(); }, []);
   useEffect(() => {
     const controller = new AbortController();
     void inspectBatchLayout(records, layout.boxes, template.naturalWidth || template.width,
@@ -95,8 +96,8 @@ export function BatchReviewDialog({ title, records, cleaning, template, layout, 
   }
 
   return (
-    <dialog ref={dialog} aria-label={title} onCancel={(event) => { event.preventDefault(); if (!issuing) onClose(); }}
-      className="fixed inset-0 m-auto max-h-[90dvh] w-[min(56rem,calc(100%-2rem))] rounded-xl p-0 text-slate-900 shadow-xl backdrop:bg-stone-950/60">
+    <dialog {...presence} ref={showDialog} aria-label={title} onCancel={(event) => { event.preventDefault(); if (!issuing) onClose(); }}
+      className="ui-dialog fixed inset-0 m-auto max-h-[90dvh] w-[min(56rem,calc(100%-2rem))] rounded-xl p-0 text-slate-900 shadow-xl backdrop:bg-stone-950/60">
       <div className="flex max-h-[90dvh] flex-col bg-white">
         <header className="flex items-start justify-between border-b border-stone-200 px-5 py-4">
           <div>

@@ -12,7 +12,7 @@ export default function GlobalError({
       <head><link rel="stylesheet" href="/brand.css" /></head>
       <body style={{ margin: 0, fontFamily: 'var(--ui, system-ui)', background: '#ffffff', color: '#171719' }}>
         <main style={{ minHeight: '100dvh', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '24px' }}>
-          <div style={{ maxWidth: '420px', width: '100%', borderRadius: '24px', border: '1px solid #e6e6eb', padding: '32px', textAlign: 'center' }}>
+          <div style={{ maxWidth: '420px', width: '100%', textAlign: 'center' }}>
             <h1 style={{ font: '400 38px/1.05 var(--display)', margin: '0 0 8px' }}>
               Something went wrong
             </h1>

@@ -21,13 +21,13 @@ export function dialogFocus(element: HTMLElement | null) {
   }
   function contain(event: FocusEvent) {
     const dialogs = document.querySelectorAll('[aria-modal="true"],dialog[open]');
-    if (dialogs[dialogs.length-1] === node && event.target instanceof Node && !node.contains(event.target)) focusFirst();
+    if (!node.closest('[inert]') && dialogs[dialogs.length-1] === node && event.target instanceof Node && !node.contains(event.target)) focusFirst();
   }
   node.addEventListener('keydown', tab);
   document.addEventListener('focusin', contain);
   return () => {
     node.removeEventListener('keydown',tab);
     document.removeEventListener('focusin',contain);
-    if (opener?.isConnected) opener.focus();
+    if (opener?.isConnected && (document.activeElement === document.body || node.contains(document.activeElement))) opener.focus();
   };
 }

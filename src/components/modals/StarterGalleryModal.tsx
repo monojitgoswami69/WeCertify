@@ -1,240 +1,105 @@
 'use client';
-import { dialogFocus } from '../ui/dialog-focus';
 
-import { useEffect, useState } from 'react';
-import { X, Sparkles, Loader2, Check } from 'lucide-react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { ArrowUpRight, X } from 'lucide-react';
+import { paintCertificate } from '../../lib/certificate-paint';
+import { starterLayout, starters, type Starter } from '../../lib/starter-templates';
 import { useAppStore } from '../../store/useAppStore';
 import { useHistoryStore } from '../../store/useHistoryStore';
-import type { TextBox } from '../../types';
+import { dialogFocus } from '../ui/dialog-focus';
+import { usePresence } from '../ui/Presence';
 
-interface StarterTemplate {
-  id: string;
-  name: string;
-  category: string;
-  file: string;
-  accent: string;
-  seed: {
-    name: Record<string, unknown>;
-    course: Record<string, unknown>;
-    date: Record<string, unknown>;
-  };
-  defaultFont: string;
+async function loadArtwork(template: Starter) {
+  const image = new Image();
+  image.src = `/starter-templates/${template.id}.svg`;
+  await image.decode();
+  return image;
 }
 
-const TEMPLATE_W = 2000;
-const TEMPLATE_H = 1414;
+function Preview({ template }: { template: Starter }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    const canvas = ref.current!;
+    loadArtwork(template).then(artwork => {
+      if (!canvas.isConnected) return;
+      const { boxes, qrZones } = starterLayout(template, template.sample);
+      paintCertificate(canvas.getContext('2d')!, {
+        artwork, width: artwork.naturalWidth, height: artwork.naturalHeight,
+        targetWidth: canvas.width, targetHeight: canvas.height, sampleQr: true, qrZones,
+        text: boxes.map(box => ({ box, font: box.fontFamily, value: box.staticText ?? 'Amara Chen' })),
+      });
+    }).catch(() => setFailed(true));
+  }, [template]);
+  if (failed) return <span>Preview unavailable</span>;
+  return <canvas ref={ref} width={640} height={452} aria-hidden="true"
+    className="block w-full rounded-xl border border-stone-200 motion-safe:transition-transform motion-safe:group-hover:-translate-y-1" />;
+}
 
-const CATEGORIES = [
-  { value: 'all', label: 'All' },
-  { value: 'formal', label: 'Formal' },
-  { value: 'professional', label: 'Professional' },
-  { value: 'academic', label: 'Academic' },
-  { value: 'participation', label: 'Participation' },
-  { value: 'tech', label: 'Tech' },
-];
-
-/**
- * Starter template gallery: professionally designed certificate backgrounds
- * the user can adopt in one click. The SVG artwork is rasterized to a PNG
- * client-side (same pipeline as an uploaded template), then the manifest's
- * field boxes (Name / Course / Date) are seeded onto the canvas.
- */
 export function StarterGalleryModal({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { setTemplate, setBoxes, setEventName } = useAppStore();
-  const { pushState } = useHistoryStore();
-  const [templates, setTemplates] = useState<StarterTemplate[] | null>(null);
-  const [category, setCategory] = useState('all');
-  const [applyingId, setApplyingId] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!open || templates) return;
-    fetch('/starter-templates/manifest.json')
-      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
-      .then((data: StarterTemplate[]) => setTemplates(data))
-      .catch(() => setTemplates([]));
-  }, [open, templates]);
-
-  // Lock body scroll while open (same as other modals in the app).
-  useEffect(() => {
+  const presence = usePresence(open);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(false);
+  const active = useRef(false);
+  useLayoutEffect(() => {
     if (!open) return;
+    active.current = true;
+    setError(false);
     const prev = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.body.style.overflow = prev;
-      document.removeEventListener('keydown', onKey);
-    };
-  }, [open, onClose]);
+    return () => { active.current = false; document.body.style.overflow = prev; };
+  }, [open]);
 
-  if (!open) return null;
-
-  const applyTemplate = async (t: StarterTemplate) => {
-    setApplyingId(t.id);
+  async function apply(template: Starter) {
+    setBusy(true);
+    setError(false);
     try {
-      // Rasterize the SVG artwork to a PNG data URL at full template size.
-      const img = new Image();
-      img.decoding = 'sync';
-      await new Promise<void>((resolve, reject) => {
-        img.onload = () => resolve();
-        img.onerror = () => reject(new Error('SVG failed to load'));
-        img.src = t.file;
-      });
+      const art = await loadArtwork(template);
       const canvas = document.createElement('canvas');
-      canvas.width = TEMPLATE_W;
-      canvas.height = TEMPLATE_H;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) throw new Error('Canvas 2D context unavailable');
-      ctx.drawImage(img, 0, 0, TEMPLATE_W, TEMPLATE_H);
+      canvas.width = art.naturalWidth;
+      canvas.height = art.naturalHeight;
+      canvas.getContext('2d')!.drawImage(art, 0, 0);
+      const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve));
+      if (!blob) throw new Error('Could not prepare the background.');
+      const image = new Image();
+      image.src = URL.createObjectURL(blob);
+      try {
+        await image.decode();
+        const store = useAppStore.getState();
+        if (!active.current || store.templateImage || store.issuanceStarted || store.isBatchRegistering) return;
+        const { boxes, qrZones } = starterLayout(template, store.eventName);
+        useHistoryStore.getState().clearHistory();
+        store.setTemplate(new File([blob], template.id + '.png', { type: 'image/png' }), image, template.name);
+        store.setBoxes(boxes);
+        store.setQrZones(qrZones);
+        onClose();
+      } finally { URL.revokeObjectURL(image.src); }
+    } catch {
+      setError(true);
+    } finally { setBusy(false); }
+  }
 
-      const blob = await new Promise<Blob>((resolve, reject) =>
-        canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('encode failed'))), 'image/png')
-      );
-      const file = new File([blob], `${t.id}.png`, { type: 'image/png' });
-      const display = new Image();
-      const objectUrl = URL.createObjectURL(blob);
-      await new Promise<void>((resolve, reject) => {
-        display.onload = () => {
-          URL.revokeObjectURL(objectUrl);
-          resolve();
-        };
-        display.onerror = () => {
-          URL.revokeObjectURL(objectUrl);
-          reject(new Error('redecode failed'));
-        };
-        display.src = objectUrl;
-      });
-
-      const makeBox = (seed: Record<string, unknown>, field: string, id: string): TextBox =>
-        ({
-          id,
-          field,
-          kind: 'field',
-          ...seed,
-        }) as unknown as TextBox;
-
-      const { boxes: curBoxes, qrZones: curQrZones, images: curImages } = useAppStore.getState();
-      pushState(curBoxes, curQrZones, curImages);
-      setTemplate(file, display, `${t.name} — starter template`);
-      setBoxes([
-        makeBox(t.seed.name, 'Name', 'starter-name'),
-        makeBox(t.seed.course, 'Course', 'starter-course'),
-        makeBox(t.seed.date, 'Date', 'starter-date'),
-      ]);
-      setEventName(t.name);
-      onClose();
-    } catch (err) {
-      console.warn('[StarterGallery] apply failed:', err);
-    } finally {
-      setApplyingId(null);
-    }
-  };
-
-  const visible = (templates ?? []).filter((t) => category === 'all' || t.category === category);
-
-  return (
-    <div
-      className="fixed inset-0 z-50 bg-stone-950/60 backdrop-blur-xs flex items-center justify-center p-4 sm:p-8 animate-fade-in"
-      onClick={onClose}
-      role="dialog"
-      ref={dialogFocus}
-      aria-modal="true"
-      aria-label="Starter template gallery"
-    >
-      <div
-        className="bg-[#FBFAF5] rounded-2xl border border-stone-200 shadow-2xl w-full max-w-5xl max-h-[85vh] flex flex-col overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between px-6 py-4 border-b border-stone-200/80">
-          <div className="flex items-center gap-2.5">
-            <Sparkles className="w-5 h-5 text-primary-600" />
-            <div>
-              <h2 className="font-semibold text-lg text-stone-900">Start from a template</h2>
-              <p className="text-xs text-stone-500">
-                Professionally designed layouts — pick one, then drag the text boxes to fit.
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-2 hover:bg-stone-100 rounded-lg transition-colors cursor-pointer"
-            aria-label="Close gallery"
-          >
-            <X className="w-5 h-5 text-stone-500" />
-          </button>
-        </div>
-
-        <div className="px-6 py-3 border-b border-stone-200/60 flex gap-1.5 flex-wrap">
-          {CATEGORIES.map((c) => (
-            <button
-              key={c.value}
-              type="button"
-              onClick={() => setCategory(c.value)}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-full border transition-colors cursor-pointer ${
-                category === c.value
-                  ? 'bg-stone-900 text-white border-stone-900'
-                  : 'bg-white text-stone-600 border-stone-200 hover:border-stone-400'
-              }`}
-            >
-              {c.label}
-            </button>
-          ))}
-        </div>
-
-        <div className="flex-1 overflow-y-auto p-6">
-          {!templates && (
-            <div className="flex items-center justify-center py-16 text-stone-400">
-              <Loader2 className="w-6 h-6 animate-spin" />
-            </div>
-          )}
-          {templates && templates.length === 0 && (
-            <p className="text-center text-sm text-stone-500 py-16">
-              Gallery unavailable — check your connection and reopen.
-            </p>
-          )}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-            {visible.map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => void applyTemplate(t)}
-                disabled={applyingId !== null}
-                className="group text-left rounded-xl border border-stone-200/90 bg-white overflow-hidden hover:border-stone-400 hover:shadow-lg hover:shadow-stone-900/5 transition-all disabled:opacity-60 cursor-pointer focus:outline-none focus:ring-2 focus:ring-primary-400"
-              >
-                <div className="aspect-[2000/1414] bg-stone-100">
-                  <img
-                    src={t.file}
-                    alt={`${t.name} certificate template`}
-                    className="w-full h-full object-cover"
-                    loading="lazy"
-                  />
-                </div>
-                <div className="px-4 py-3 flex items-center justify-between">
-                  <div>
-                    <p className="text-sm font-semibold text-stone-800">{t.name}</p>
-                    <p className="text-[11px] uppercase tracking-wider font-semibold" style={{ color: t.accent }}>
-                      {t.category}
-                    </p>
-                  </div>
-                  <span className="text-xs font-semibold text-stone-500 group-hover:text-primary-600 flex items-center gap-1">
-                    {applyingId === t.id ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <>
-                        <Check className="w-3.5 h-3.5 opacity-0 group-hover:opacity-100 transition-opacity" />
-                        Use
-                      </>
-                    )}
-                  </span>
-                </div>
-              </button>
-            ))}
-          </div>
-        </div>
+  if (!presence) return null;
+  return <div {...presence} role="dialog" aria-modal="true" aria-label="Starter template gallery" ref={dialogFocus}
+    className="ui-overlay fixed inset-0 z-[100] flex items-center justify-center bg-stone-950/50 p-2 backdrop-blur-xs sm:p-6"
+    onClick={e => { if (e.target === e.currentTarget && !busy) onClose(); }}
+    onKeyDown={e => { if (e.key === 'Escape' && !busy) onClose(); }}>
+    <div className="ui-dialog flex max-h-[92dvh] w-full max-w-7xl flex-col overflow-hidden bg-white text-stone-900">
+      <header className="flex items-center justify-between gap-4 px-5 py-5 sm:px-7">
+        <h2 className="page-title">Starter templates</h2>
+        <button className="rounded-full bg-stone-100 p-2 hover:bg-stone-200" disabled={busy}
+          onClick={onClose} aria-label="Close gallery"><X size={20}/></button>
+      </header>
+      {error && <p role="alert" className="px-5 pb-3 text-red-700">Could not load the template. Please try again.</p>}
+      <div className="grid min-h-0 gap-x-5 gap-y-6 overflow-y-auto px-5 pt-1 pb-7 sm:grid-cols-2 sm:px-7 md:grid-cols-3 xl:grid-cols-5">
+        {starters.map(t => <button type="button" key={t.id} data-design={t.id} aria-label={`Use ${t.name}`}
+          disabled={busy} className="group min-w-0 text-left disabled:cursor-wait" onClick={() => void apply(t)}>
+          <Preview template={t}/>
+          <span className="mt-2 flex items-center justify-between gap-2 font-semibold group-hover:text-primary-700">
+            {t.name}<ArrowUpRight size={16} aria-hidden="true" className="text-stone-500"/>
+          </span>
+        </button>)}
       </div>
     </div>
-  );
+  </div>;
 }

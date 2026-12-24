@@ -98,13 +98,14 @@ export async function exchangeGoogleCode(code: string): Promise<GoogleAccount> {
   return response.json();
 }
 
-export async function getGoogleConnection(signal: AbortSignal): Promise<GoogleAccount | null> {
+export const GMAIL_NOT_CONFIGURED = 'Gmail sending is not configured. Contact your administrator.';
+
+export async function getGoogleConnection(signal: AbortSignal): Promise<{ configured: boolean; account: GoogleAccount | null }> {
   const response = await apiFetch(`${API_BASE}/auth/google/tokens`, {
     signal: AbortSignal.any([signal, AbortSignal.timeout(MAIL_SETUP_TIMEOUT_MS)]),
   });
   if (!response.ok) throw new Error('Could not check your Gmail connection');
-  const { account } = await response.json();
-  return account;
+  return response.json();
 }
 
 export async function disconnectGoogleAccount(): Promise<void> {

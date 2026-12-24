@@ -18,8 +18,9 @@ import { log, requestIdOf } from '../../../../../lib/logger';
 export async function GET(request: Request) {
   const { user, denial } = await requireIssuer(request);
   if (denial) return denial;
-  const connected = await hasGoogleConnection(user);
-  return NextResponse.json({ account: connected ? { email: user.email } : null }, {
+  const configured = gmailConfigured();
+  const connected = configured && await hasGoogleConnection(user);
+  return NextResponse.json({ configured, account: connected ? { email: user.email } : null }, {
     headers: { 'Cache-Control': 'no-store' },
   });
 }

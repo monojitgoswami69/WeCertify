@@ -1,6 +1,7 @@
 'use client';
 
 import React from 'react';
+import { Presence } from '../ui/Presence';
 import { Undo2, Redo2, ZoomOut, ZoomIn, ChevronUp, Maximize2, RotateCcw } from 'lucide-react';
 import { MIN_ZOOM, MAX_ZOOM, ZOOM_PRESETS } from './useCanvasZoomPan';
 
@@ -84,33 +85,35 @@ export const CanvasToolbar: React.FC<CanvasToolbarProps> = ({
             />
           </button>
 
-          {isZoomMenuOpen && (
-            <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 flex flex-col bg-white border border-slate-300 rounded-xl shadow-2xl py-1.5 w-32 text-center z-50">
-              <button
-                onClick={onResetFit}
-                className="px-3 py-1.5 hover:bg-violet-50 hover:text-violet-700 text-left text-xs font-semibold text-slate-700 transition-colors"
-              >
-                Fit Screen
-              </button>
-              <div className="h-px bg-slate-200 my-1" />
-              {ZOOM_PRESETS.map((preset) => (
+          <Presence>
+            {isZoomMenuOpen && (
+              <div className="ui-popover absolute bottom-full left-1/2 -translate-x-1/2 origin-bottom mb-2 flex flex-col bg-white border border-slate-300 py-1.5 w-32 text-center z-50">
                 <button
-                  key={preset}
-                  onClick={() => {
-                    onZoomChange(preset);
-                    setIsZoomMenuOpen(false);
-                  }}
-                  className={`px-3 py-1.5 hover:bg-violet-50 hover:text-violet-700 text-left text-xs font-mono transition-colors ${
-                    Math.abs(zoom - preset) < 0.05
-                      ? 'font-bold text-violet-700 bg-violet-50'
-                      : 'text-slate-700 font-medium'
-                  }`}
+                  onClick={onResetFit}
+                  className="px-3 py-1.5 hover:bg-violet-50 hover:text-violet-700 text-left text-xs font-semibold text-slate-700 transition-colors"
                 >
-                  {Math.round(preset * 100)}%
+                  Fit Screen
                 </button>
-              ))}
-            </div>
-          )}
+                <div className="h-px bg-slate-200 my-1" />
+                {ZOOM_PRESETS.map((preset) => (
+                  <button
+                    key={preset}
+                    onClick={() => {
+                      onZoomChange(preset);
+                      setIsZoomMenuOpen(false);
+                    }}
+                    className={`px-3 py-1.5 hover:bg-violet-50 hover:text-violet-700 text-left text-xs font-mono transition-colors ${
+                      Math.abs(zoom - preset) < 0.05
+                        ? 'font-bold text-violet-700 bg-violet-50'
+                        : 'text-slate-700 font-medium'
+                    }`}
+                  >
+                    {Math.round(preset * 100)}%
+                  </button>
+                ))}
+              </div>
+            )}
+          </Presence>
         </div>
 
         <button

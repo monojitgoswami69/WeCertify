@@ -64,20 +64,19 @@ export function QrZoneCard() {
 
       {/* List of Placed QR Zones */}
       {qrZones.length > 0 && (
-        <div className="space-y-1.5 pt-1">
+        <div className="space-y-1">
           {qrZones.map((zone, index) => {
             const isActive = activeQrId === zone.id;
             return (
               <div
                 key={zone.id}
-                className={`flex items-center justify-between px-3.5 py-2.5 rounded-xl border transition-all cursor-pointer ${
+                className={`flex items-center justify-between rounded-lg px-2 py-2 transition-colors ${
                   isActive
-                    ? 'bg-violet-50 border-violet-300 ring-1 ring-violet-300 text-violet-900 shadow-sm'
-                    : 'bg-white border-slate-200 hover:border-slate-300 text-slate-800 shadow-sm'
+                    ? 'bg-violet-50 text-violet-900'
+                    : 'hover:bg-stone-50 text-slate-800'
                 }`}
-                onClick={() => setActiveQrId(zone.id)}
               >
-                <div className="flex items-center gap-2.5 min-w-0">
+                <button type="button" onClick={() => setActiveQrId(zone.id)} aria-pressed={isActive} className="flex flex-1 items-center gap-2.5 min-w-0 text-left">
                   <QrCode
                     className={`w-4 h-4 flex-shrink-0 ${
                       isActive ? 'text-violet-600' : 'text-slate-500'
@@ -86,7 +85,7 @@ export function QrZoneCard() {
                   <span className="text-xs font-semibold truncate text-slate-800">
                     QR Code {qrZones.length > 1 ? index + 1 : ''} ({Math.round(zone.size)}×{Math.round(zone.size)} px)
                   </span>
-                </div>
+                </button>
                 <button
                   onClick={(e) => {
                     e.stopPropagation();

@@ -23,7 +23,6 @@ import { ResizeHandle } from '../../components/ui/ResizeHandle';
 import { useAppStore } from '../../store/useAppStore';
 import { useHistoryStore } from '../../store/useHistoryStore';
 import { IssuerWorkspace } from '../../components/account/IssuerWorkspace';
-import { MailQueueBanner } from '../../components/account/MailQueueBanner';
 import { decodeArtworkBlob, loadWorkspace } from '../../lib/workspace-loader';
 import { hashTemplateFile } from '../../lib/template-autosave';
 import {
@@ -35,6 +34,7 @@ import { imageSourceToBlob } from '../../lib/utils';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useAuthStore } from '../../store/useAuthStore';
 import { DraftSessionContext } from '../../components/sidebar/useBatchRegistration';
+import { Presence } from '../../components/ui/Presence';
 import { dialogFocus } from '../../components/ui/dialog-focus';
 
 function WorkspaceContent() {
@@ -390,8 +390,7 @@ function WorkspaceContent() {
 
   return (
     <div className="animate-fade-in h-screen h-dvh flex flex-col bg-slate-50 overflow-hidden">
-      <MailQueueBanner />
-      <button className="py-2 text-sm underline md:hidden" onClick={() => setMobileCanvas(!mobileCanvas)}>{mobileCanvas ? 'Show editing controls' : 'Show canvas'}</button>
+      <button className="mx-auto my-1.5 rounded-full bg-white px-4 py-2 text-sm font-medium shadow-xs md:hidden" onClick={() => setMobileCanvas(!mobileCanvas)}>{mobileCanvas ? 'Show editing controls' : 'Show canvas'}</button>
       <div className="flex min-h-0 flex-1">
       <aside
         style={{ width: `min(${sidebarWidth}px, 100vw)` }}
@@ -443,7 +442,7 @@ function WorkspaceContent() {
             </div>
           )}
           {issuanceStarted ? (
-            <div className="space-y-1 border-b border-stone-200 pb-3">
+            <div className="animate-smooth-fade space-y-1 border-b border-stone-200 pb-3">
               <p className="text-sm font-semibold text-slate-900">{eventName}{eventLabel ? ` · ${eventLabel}` : ''}</p>
               <p className="text-xs text-slate-600">Issued design locked</p>
               <button type="button" className="text-xs font-semibold text-primary-700 underline"
@@ -569,7 +568,7 @@ function WorkspaceContent() {
                 useAppStore.getState().addBox({ x: templateImage.width*0.2, y: templateImage.height*0.4, w: templateImage.width*0.6, h: templateImage.height*0.12 });
               }}>Add text area</button>}
 
-              <div className="flex items-center justify-between p-2.5 bg-slate-50 border border-slate-200 rounded-xl">
+              <div className="flex items-center justify-between py-1">
                 <span className="text-sm font-medium text-slate-700">Preview Data</span>
                 <button
                   type="button"
@@ -621,9 +620,9 @@ function WorkspaceContent() {
       <CsvPreviewModal isOpen={showCsvPreview} onClose={() => setShowCsvPreview(false)} />
 
       {/* Small Screen / Mobile Warning Modal */}
-      {isNarrowScreen && !dismissNarrowWarning && (
-        <div className="fixed inset-0 z-[999] bg-slate-900/80 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-200">
-          <div role="dialog" aria-modal="true" aria-label="Widescreen display recommended" ref={dialogFocus} className="bg-white rounded-2xl max-w-md w-full p-6 text-center shadow-2xl border border-slate-200 space-y-4 animate-in zoom-in-95 duration-200">
+      <Presence>{isNarrowScreen && !dismissNarrowWarning && (
+        <div className="ui-overlay fixed inset-0 z-[999] bg-slate-900/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div role="dialog" aria-modal="true" aria-label="Widescreen display recommended" ref={dialogFocus} className="ui-dialog bg-white max-w-md w-full p-6 text-center border border-slate-200 space-y-4">
             <div className="w-14 h-14 rounded-2xl bg-amber-100 text-amber-600 flex items-center justify-center mx-auto shadow-sm">
               <Monitor className="w-7 h-7" />
             </div>
@@ -649,7 +648,7 @@ function WorkspaceContent() {
             </div>
           </div>
         </div>
-      )}
+      )}</Presence>
       </div>
     </div>
   );

@@ -36,7 +36,7 @@ export function AdminOverview({ overview, accounts }: { overview: Overview | nul
   ] : [];
 
   return (
-    <div className="space-y-7">
+    <div className="animate-smooth-fade space-y-7">
       {overview && (
         <section aria-labelledby="platform-activity">
           <h2 id="platform-activity" className="section-title">Platform activity</h2>
@@ -58,7 +58,7 @@ export function AdminOverview({ overview, accounts }: { overview: Overview | nul
           {accounts.length === 0 ? (
             <p className="mt-3 text-stone-700">No account activity yet.</p>
           ) : (
-            <div tabIndex={0} role="region" aria-labelledby="account-activity" className="mt-4 overflow-x-auto rounded-sm focus-visible:outline-2 focus-visible:outline-primary-600">
+            <div tabIndex={0} role="region" aria-labelledby="account-activity" className="mt-4 overflow-x-auto rounded-xl">
               <table className="w-full border-collapse text-left text-sm">
                 <thead className="border-y border-app-border bg-app-header text-stone-800">
                   <tr>

@@ -84,9 +84,9 @@ export function TrackFeed({ batchId }: { batchId: string }) {
             ? 'Updating live.'
             : 'Connecting…'}
       </p>
-      {problem && <p className="mt-4 text-sm text-red-700">{problem}</p>}
+      {problem && <p className="animate-smooth-fade mt-4 text-sm text-red-700">{problem}</p>}
       {snapshot && (
-        <div className="mt-6 divide-y divide-stone-200/60 text-sm">
+        <div className="animate-smooth-fade mt-6 tabular-nums divide-y divide-stone-200/60 text-sm">
           <p className="py-3 font-semibold">{snapshot.status.replaceAll('_', ' ')}</p>
           <p className="py-3 text-stone-700">
             {count(snapshot, 'accepted')} / {snapshot.totalItems} accepted by Gmail

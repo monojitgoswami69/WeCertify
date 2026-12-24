@@ -153,10 +153,10 @@ export function VerifyClient({
             />
           )}
 
-          <div className="w-full max-w-md mx-auto rounded-3xl bg-white border border-app-border p-7 sm:p-8 shadow-[0_14px_40px_-24px_rgba(18,21,20,0.14)]">
+          <div className="w-full max-w-md mx-auto py-4">
             <div className="flex items-center gap-4 animate-fade-in">
               {state.expired ? (
-                <div className="size-12 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-center shrink-0">
+                <div className="size-12 flex items-center justify-center shrink-0">
                   <Clock aria-hidden="true" className="size-6 text-amber-700" />
                 </div>
               ) : (
@@ -174,7 +174,7 @@ export function VerifyClient({
 
             {state.expired && state.expiresAt && (
               <p
-                className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-sm text-amber-900"
+                className="mt-4 border-l-2 border-amber-600 pl-3 py-1 text-sm text-amber-900"
                 role="status"
               >
                 This certificate expired on {formatDate(state.expiresAt)}.
@@ -233,8 +233,8 @@ export function VerifyClient({
 
   if (state.status === 'revoked') {
     return (
-      <div className="w-full max-w-md mx-auto rounded-3xl bg-white border border-app-border p-8 text-center animate-fade-in">
-        <div className="size-12 mx-auto rounded-2xl bg-red-50 border border-red-200 flex items-center justify-center mb-4">
+      <div className="w-full max-w-md mx-auto py-8 text-center animate-fade-in">
+        <div className="size-12 mx-auto flex items-center justify-center mb-4">
           <AlertTriangle className="size-6 text-red-700" aria-hidden="true" />
         </div>
         <h1 className="page-title">Certificate revoked</h1>
@@ -247,7 +247,7 @@ export function VerifyClient({
 
   if (state.status === 'not_found') {
     return (
-      <div className="w-full max-w-md mx-auto rounded-3xl bg-white border border-app-border p-8 text-center animate-fade-in">
+      <div className="w-full max-w-md mx-auto py-8 text-center animate-fade-in">
         <img src="/art/voxel-qr.svg" alt="" className="size-14 mx-auto mb-4 voxel-sticker opacity-80" />
         <h1 className="page-title">Certificate not found</h1>
         <p className="mt-2.5 text-sm leading-relaxed text-stone-500">
@@ -258,8 +258,8 @@ export function VerifyClient({
   }
 
   return (
-    <div className="w-full max-w-md mx-auto rounded-3xl bg-white border border-app-border p-8 text-center animate-fade-in">
-      <div className="size-12 mx-auto rounded-2xl bg-app-surface flex items-center justify-center mb-4">
+    <div className="w-full max-w-md mx-auto py-8 text-center animate-fade-in">
+      <div className="size-12 mx-auto flex items-center justify-center mb-4">
         <AlertTriangle className="size-6 text-stone-500" aria-hidden="true" />
       </div>
       <h1 className="page-title">

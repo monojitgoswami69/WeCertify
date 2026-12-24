@@ -1,5 +1,6 @@
 'use client';
 import { dialogFocus } from '../ui/dialog-focus';
+import { usePresence } from '../ui/Presence';
 
 import { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
@@ -42,7 +43,8 @@ export function SaveTemplateModal({ isOpen, onClose, onSaved }: SaveTemplateModa
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isOpen, templateFile, saving, onClose]);
 
-  if (!isOpen || !mounted) return null;
+  const presence = usePresence(isOpen && mounted);
+  if (!presence) return null;
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -108,7 +110,8 @@ export function SaveTemplateModal({ isOpen, onClose, onSaved }: SaveTemplateModa
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-900/40 animate-in fade-in duration-150"
+      {...presence}
+      className="ui-overlay fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-900/40"
       onClick={() => !saving && onClose()}
       role="dialog"
       ref={dialogFocus}
@@ -116,11 +119,11 @@ export function SaveTemplateModal({ isOpen, onClose, onSaved }: SaveTemplateModa
       aria-labelledby="save-template-title"
     >
       <div
-        className="bg-white rounded-2xl border border-slate-200 shadow-xl w-full max-w-md overflow-hidden animate-in zoom-in-95 duration-150"
+        className="ui-dialog bg-white border border-slate-200 w-full max-w-md overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="p-4 border-b border-slate-200 flex items-center justify-between bg-slate-50/50">
+        <div className="p-4 border-b border-slate-200 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-lg bg-primary-50 text-primary-600 border border-primary-200 flex items-center justify-center font-bold">
               <LayoutTemplate className="w-4 h-4" />
@@ -141,40 +144,37 @@ export function SaveTemplateModal({ isOpen, onClose, onSaved }: SaveTemplateModa
         {/* Content */}
         <form onSubmit={handleSave} className="p-5 space-y-4">
           {error && (
-            <div className="p-3 bg-red-50 border border-red-200 text-red-700 text-xs rounded-xl flex items-center gap-2">
+            <div className="text-red-700 text-xs flex items-center gap-2">
               <AlertCircle className="w-4 h-4 shrink-0 text-red-600" />
               <span>{error}</span>
             </div>
           )}
 
           {success && (
-            <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs rounded-xl flex items-center gap-2">
+            <div className="text-emerald-700 text-xs flex items-center gap-2">
               <Check className="w-4 h-4 shrink-0 text-emerald-600" />
               <span>Template saved to database successfully!</span>
             </div>
           )}
 
-          {/* Template Info Card */}
-          <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs space-y-1.5">
-            <div className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
-              Template Summary
-            </div>
-            <div className="grid grid-cols-3 gap-2 text-slate-700">
-              <div className="bg-white p-2 rounded-lg border border-slate-200 text-center">
-                <span className="text-[10px] text-slate-400 block">Dimensions</span>
-                <span className="font-mono font-semibold">
+          <div className="border-y border-stone-200 py-3 text-xs space-y-2">
+            <div className="font-semibold text-stone-500">Template summary</div>
+            <dl className="grid grid-cols-3 gap-3 text-stone-700">
+              <div>
+                <dt className="text-stone-500">Dimensions</dt>
+                <dd className="font-mono font-semibold">
                   {templateImage ? `${templateImage.width}×${templateImage.height}` : '—'}
-                </span>
+                </dd>
               </div>
-              <div className="bg-white p-2 rounded-lg border border-slate-200 text-center">
-                <span className="text-[10px] text-slate-400 block">Text Boxes</span>
-                <span className="font-mono font-semibold">{boxes.length}</span>
+              <div>
+                <dt className="text-stone-500">Text boxes</dt>
+                <dd className="font-mono font-semibold">{boxes.length}</dd>
               </div>
-              <div className="bg-white p-2 rounded-lg border border-slate-200 text-center">
-                <span className="text-[10px] text-slate-400 block">QR Zones</span>
-                <span className="font-mono font-semibold">{qrZones.length}</span>
+              <div>
+                <dt className="text-stone-500">QR zones</dt>
+                <dd className="font-mono font-semibold">{qrZones.length}</dd>
               </div>
-            </div>
+            </dl>
           </div>
 
           {/* Name Input */}

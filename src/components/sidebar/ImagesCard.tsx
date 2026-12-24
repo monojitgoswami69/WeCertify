@@ -1,9 +1,10 @@
 'use client';
 
 import { useRef, useState } from 'react';
-import { Image as ImageIcon, Trash2, Loader2 } from 'lucide-react';
+import { Image as ImageIcon, Trash2 } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import { useHistoryStore } from '../../store/useHistoryStore';
+import { Presence } from '../ui/Presence';
 
 const MAX_IMAGE_BYTES = 1.5 * 1024 * 1024;
 const ACCEPTED_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
@@ -111,16 +112,17 @@ export function ImagesCard() {
       {error && <p className="text-[11px] text-red-600">{error}</p>}
 
       {images.length > 0 && (
-        <div className="space-y-1.5">
+        <div className="space-y-1">
           {images.map((el, index) => (
             <button
               key={el.id}
               type="button"
               onClick={() => setActiveImage(el.id === activeImageId ? null : el.id)}
-              className={`w-full flex items-center justify-between py-2 px-3 rounded-lg border text-left transition-colors ${
+              aria-expanded={el.id === activeImageId}
+              className={`w-full flex items-center justify-between rounded-lg py-2 px-2 text-left transition-colors ${
                 el.id === activeImageId
-                  ? 'border-primary-400 bg-primary-50'
-                  : 'border-stone-200/80 hover:border-stone-400 hover:bg-stone-50'
+                  ? 'text-primary-700 bg-primary-50'
+                  : 'hover:bg-stone-50'
               }`}
             >
               <span className="text-xs font-medium text-stone-800">
@@ -134,40 +136,42 @@ export function ImagesCard() {
         </div>
       )}
 
-      {activeImage && (
-        <div className="p-3 rounded-lg border border-stone-200/80 space-y-3">
-          <div className="flex items-center justify-between">
-            <p className="text-xs font-semibold text-slate-600">Selected image</p>
-            <button
-              type="button"
-              onClick={() => {
-                pushState(boxes, qrZones, images);
-                deleteImage(activeImage.id);
-              }}
-              className="p-1.5 text-red-500 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
-              title="Delete image"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-            </button>
+      <Presence>{activeImage && (
+        <div className="ui-disclosure">
+          <div className="min-h-0 overflow-hidden space-y-3">
+            <div className="flex items-center justify-between">
+              <p className="text-xs font-semibold text-slate-600">Selected image</p>
+              <button
+                type="button"
+                onClick={() => {
+                  pushState(boxes, qrZones, images);
+                  deleteImage(activeImage.id);
+                }}
+                className="p-1.5 text-red-500 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
+                title="Delete image"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                Opacity — {Math.round((activeImage.opacity ?? 1) * 100)}%
+              </label>
+              <input
+                type="range"
+                min={10}
+                max={100}
+                value={Math.round((activeImage.opacity ?? 1) * 100)}
+                onChange={(e) => updateImage(activeImage.id, { opacity: Number(e.target.value) / 100 })}
+                className="w-full accent-primary-600 cursor-pointer"
+              />
+            </div>
+            <p className="text-[11px] text-stone-400">
+              Drag on the canvas to move; drag a corner handle to resize.
+            </p>
           </div>
-          <div>
-            <label className="block text-[11px] font-semibold text-slate-500 mb-1">
-              Opacity — {Math.round((activeImage.opacity ?? 1) * 100)}%
-            </label>
-            <input
-              type="range"
-              min={10}
-              max={100}
-              value={Math.round((activeImage.opacity ?? 1) * 100)}
-              onChange={(e) => updateImage(activeImage.id, { opacity: Number(e.target.value) / 100 })}
-              className="w-full accent-primary-600 cursor-pointer"
-            />
-          </div>
-          <p className="text-[11px] text-stone-400">
-            Drag on the canvas to move; drag a corner handle to resize.
-          </p>
         </div>
-      )}
+      )}</Presence>
     </div>
   );
 }
