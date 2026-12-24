@@ -21,7 +21,7 @@ try {
   await page.goto(`${base}/login`);
   await page.getByLabel('Email', { exact: true }).fill(process.env.ADMIN_EMAIL);
   await page.getByLabel('Password', { exact: true }).fill(process.env.AUTH_PASSWORD);
-  await page.getByRole('button', { name: 'Sign In', exact: true }).click();
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await page.getByRole('switch', { name: /Certificate issuance/ }).click();
   await page.locator('[role="switch"][aria-checked="true"]').waitFor();
   await page.goto(`${base}/editor`);
@@ -80,7 +80,7 @@ try {
   await viewer.getByText('Sample Recipient', { exact: true }).first().waitFor();
   const publicText = await viewer.locator('body').innerText();
   assert(!publicText.includes('Private reference') && !publicText.includes('sample@example.test'));
-  await viewer.getByRole('button', { name: /Download Certificate/ }).click();
+  await viewer.getByRole('button', { name: /Download certificate/i }).click();
   const [download] = await Promise.all([viewer.waitForEvent('download'), viewer.getByText('Download as PDF', { exact: true }).click()]);
   assert.equal((await readFile(await download.path())).subarray(0,5).toString(), '%PDF-');
 
@@ -89,7 +89,7 @@ try {
   await page.getByRole('button', { name: 'Show public details' }).waitFor();
   await viewer.reload();
   await viewer.getByText('Name withheld by issuer', { exact: true }).first().waitFor();
-  assert(await viewer.getByRole('button', { name: /Download Certificate/ }).isHidden());
+  assert(await viewer.getByRole('button', { name: /Download certificate/i }).isHidden());
 
   const named = await context.request.post(`${base}/api/certificates/register`, {
     headers: { 'X-Certify-Request': '1' },
@@ -106,11 +106,11 @@ try {
   await viewer.goto(`${base}/verify/${namedId}`);
   await viewer.getByText('Élodie', { exact: true }).first().waitFor();
   await viewer.getByRole('alert').filter({ hasText: 'Could not load the saved certificate font' }).waitFor();
-  assert(await viewer.getByRole('button', { name: /Download Certificate/ }).isHidden());
+  assert(await viewer.getByRole('button', { name: /Download certificate/i }).isHidden());
   const fontBytes = await readFile(new URL('../src/app/fonts/inter-latin.woff2', import.meta.url));
   await viewer.route(fontUrl, route => route.fulfill({ body: fontBytes, headers: { 'Access-Control-Allow-Origin': '*' } }));
   await viewer.reload();
-  await viewer.getByRole('button', { name: /Download Certificate/ }).click();
+  await viewer.getByRole('button', { name: /Download certificate/i }).click();
   const [namedPdf] = await Promise.all([viewer.waitForEvent('download'), viewer.getByText('Download as PDF', { exact: true }).click()]);
   assert.equal((await readFile(await namedPdf.path())).subarray(0, 5).toString(), '%PDF-');
 

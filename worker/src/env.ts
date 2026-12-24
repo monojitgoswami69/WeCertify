@@ -19,6 +19,7 @@ const workerEnvSchema = z.object({
   R2_ACCOUNT_ID: z.string().min(1).optional(),
   R2_BUCKET: z.string().min(1).optional(),
   R2_PUBLIC_BASE_URL: z.string().url().optional(),
+  R2_PREVIOUS_PUBLIC_BASE_URL: z.string().url().optional(),
   R2_ACCESS_KEY_ID: z.string().min(1).optional(),
   R2_SECRET_ACCESS_KEY: z.string().min(1).optional(),
 
@@ -29,7 +30,7 @@ const workerEnvSchema = z.object({
   WORKER_HEARTBEAT_SECONDS: z.coerce.number().int().min(5).max(120).default(20),
   WORKER_SEND_CONCURRENCY: z.coerce.number().int().min(1).max(5).default(1),
   WORKER_MEMORY_SOFT_LIMIT_MB: z.coerce.number().int().min(128).max(1_048_576).default(420),
-  WORKER_SHUTDOWN_GRACE_MS: z.coerce.number().int().min(1000).max(25_000).default(20_000),
+  WORKER_SHUTDOWN_GRACE_MS: z.coerce.number().int().min(1000).max(60_000).default(30_000),
   WORKER_PORT: z.coerce.number().int().min(0).max(65535).default(0),
 
   // Overridable OAuth/Gmail endpoints for isolated verification suites

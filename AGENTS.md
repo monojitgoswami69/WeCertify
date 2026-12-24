@@ -97,7 +97,7 @@ At issuance, `src/lib/issued-fonts.ts` requests the full font with `User-Agent: 
 
 Browser PDF is jsPDF. The worker writes its own PDF and sets the page to template pixels × 4/3 so the page box matches Studio. The image inside is still a different encoding.
 
-The licensed Latin Inter and Jura UI fonts and the font menu catalog are checked in; `npm run fonts:update` rebuilds the catalog from a pinned revision. Large browser ZIPs stream to disk where supported, or download in numbered parts with a 64 MiB accumulation target. On narrow screens, Studio switches between the sidebar and the canvas. Text and QR placement have keyboard-accessible controls.
+The static homepage loads only first-party CSS and fonts under its route-specific content security policy. The homepage and app share public/brand.css, licensed Space Grotesk for interface text and Jersey 10 for page titles, and original pixel illustrations in public/art. Keep these UI faces separate from certificate font selection and rendering. The font menu catalog is checked in; `npm run fonts:update` rebuilds the catalog from a pinned revision. Large browser ZIPs stream to disk where supported, or download in numbered parts with a 64 MiB accumulation target. On narrow screens, Studio switches between the sidebar and the canvas. Text and QR placement have keyboard-accessible controls.
 
 Template uploads are capped at 10 MB (`MAX_TEMPLATE_BYTES`). Background rendering refuses artwork over its pixel budget. Overlays share an 8 megapixel budget.
 
@@ -198,3 +198,11 @@ npm run test:e2e:browser
 `npm run db:check` and `npm run db:generate` must leave `drizzle/` clean. CI runs that diff.
 
 Do not claim a UI change is done without exercising it. Sign-in is required for Studio. If you cannot sign in, say what you could not click.
+
+<!-- BEGIN:nextjs-agent-upgrade -->
+
+## Next.js upgrade reminders
+
+Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
+
+<!-- END:nextjs-agent-upgrade -->

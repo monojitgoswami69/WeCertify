@@ -1,0 +1,22 @@
+@font-face {
+  font-family: "WeCertify Space Grotesk";
+  src: url("/fonts/space-grotesk.woff2") format("woff2");
+  font-weight: 300 700;
+  font-display: swap;
+}
+@font-face {
+  font-family: "WeCertify Jersey 10";
+  src: url("/fonts/jersey-10.woff2") format("woff2");
+  font-display: swap;
+}
+:root {
+  color-scheme: light;
+  --ui: "WeCertify Space Grotesk", system-ui, sans-serif;
+  --display: "WeCertify Jersey 10", var(--ui);
+  --ink: #171719;
+  --muted: #62626c;
+  --line: #e6e6eb;
+  --soft: #f6f6f9;
+  --accent: #624bda;
+  --accent-hover: #503bbd;
+}

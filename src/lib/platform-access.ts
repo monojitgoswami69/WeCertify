@@ -103,11 +103,12 @@ export async function removeFromPlatformAccess(email: string, callerRole: Platfo
     eq(platformAccess.email, email),
     callerRole === 'super_admin' ? undefined : ne(platformAccess.role, 'admin')
   );
+  const revokedAt = new Date().toISOString();
   const [, result] = await db.batch([moderationContext(actorId), db.execute(sql`
     WITH removed AS (
       DELETE FROM platform_access WHERE ${canRemove} RETURNING email
     ), revoked AS (
-      UPDATE users SET sessions_valid_after = clock_timestamp(), updated_at = now()
+      UPDATE users SET sessions_valid_after = ${revokedAt}::timestamptz, updated_at = now()
       FROM removed WHERE users.email = removed.email RETURNING users.id
     ), dropped AS (
       DELETE FROM "session" WHERE user_id IN (SELECT id FROM revoked)

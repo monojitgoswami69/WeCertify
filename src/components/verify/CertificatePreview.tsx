@@ -268,11 +268,11 @@ export function CertificatePreview({
     [busyFormat, phase, baseName, certificateId]
   );
 
-  if (phase === 'unavailable') return problem ? <p role="alert">{problem}</p> : null;
+  if (phase === 'unavailable') return problem ? <p role="alert" className="text-sm text-red-800 border-l-2 border-red-700 pl-3 py-1">{problem}</p> : null;
 
   return (
     <div className="w-full flex flex-col items-center lg:items-stretch">
-      {problem && <p role="alert">{problem}</p>}
+      {problem && <p role="alert" className="mb-3 text-sm text-red-800 border-l-2 border-red-700 pl-3 py-1">{problem}</p>}
       {/* Certificate sheet */}
       {phase === 'loading' && (
         <div
@@ -318,7 +318,7 @@ export function CertificatePreview({
             alt={`Certificate preview for ${recipientName}`}
             width={previewWidth ?? undefined}
             height={previewHeight ?? undefined}
-            className="w-full h-auto rounded-xl border border-stone-200/90 bg-white shadow-md shadow-stone-900/5 transition-shadow group-hover:shadow-lg group-hover:shadow-stone-900/10"
+            className="w-full h-auto rounded-md border border-app-border bg-white transition-opacity group-hover:opacity-95"
           />
         </button>
       )}
@@ -330,7 +330,7 @@ export function CertificatePreview({
             type="button"
             onClick={() => setMenuOpen((v) => !v)}
             disabled={Boolean(busyFormat)}
-            className="w-full flex items-center justify-center gap-2 px-4 py-3 bg-slate-900 hover:bg-slate-800 text-white rounded-lg font-semibold text-sm disabled:opacity-60 disabled:cursor-not-allowed transition-colors cursor-pointer"
+            className="brick-btn-dark w-full flex items-center justify-center gap-2 px-4 py-3 rounded-full font-semibold text-sm disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
           >
             {busyFormat ? (
               <>
@@ -340,14 +340,14 @@ export function CertificatePreview({
             ) : (
               <>
                 <Download className="w-4 h-4" />
-                <span>Download Certificate</span>
+                <span>Download certificate</span>
                 <ChevronDown className={`w-4 h-4 transition-transform ${menuOpen ? 'rotate-180' : ''}`} />
               </>
             )}
           </button>
 
           {menuOpen && (
-            <div className="absolute z-20 mt-2 w-full rounded-lg border border-stone-200 bg-white shadow-lg shadow-stone-900/10 overflow-hidden">
+            <div className="absolute z-20 mt-1.5 w-full rounded-md border border-app-border bg-white overflow-hidden">
               {(
                 [
                   { format: 'pdf' as const, label: 'Download as PDF', Icon: FileText },

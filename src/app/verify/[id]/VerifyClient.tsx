@@ -1,14 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import {
-  AlertTriangle,
-  RotateCcw,
-  Link2,
-  Check,
-  Clock,
-} from 'lucide-react';
-import { ConfettiCanvas } from '@/components/verify/ConfettiCanvas';
+import { AlertTriangle, RotateCcw, Link2, Check, Clock } from 'lucide-react';
 import { CertificatePreview, type CertificateAssetSpec } from '@/components/verify/CertificatePreview';
 
 type VerifyResponse =
@@ -51,10 +44,7 @@ function fetchAssetSpec(encodedId: string): Promise<CertificateAssetSpec | null>
     : null;
 }
 
-function loadVerifyBatch(
-  id: string,
-  forceRefresh: boolean
-): InFlightVerifyBatch {
+function loadVerifyBatch(id: string, forceRefresh: boolean): InFlightVerifyBatch {
   const key = id;
   if (!forceRefresh) {
     const existing = inFlightVerifyBatches.get(key);
@@ -62,9 +52,6 @@ function loadVerifyBatch(
   }
 
   const encodedId = encodeURIComponent(id);
-
-  // Start status + render spec fetches together for valid IDs, deduplicated
-  // across React StrictMode remounts so dev never fires duplicate DB queries.
   const verifyPromise = fetch(`/api/verify/${encodedId}`, { credentials: 'same-origin' })
     .then(async (res) => (await res.json().catch(() => ({ status: 'error' }))) as VerifyResponse)
     .catch(() => ({ status: 'error' }) as VerifyResponse);
@@ -94,15 +81,12 @@ export function VerifyClient({
   initialResult?: VerifyResponse;
 }) {
   const [state, setState] = useState<'loading' | VerifyResponse>(initialResult ?? 'loading');
-  const [confettiComplete, setConfettiComplete] = useState(false);
   const [previewAvailable, setPreviewAvailable] = useState(true);
   const [prefetchedAsset, setPrefetchedAsset] = useState<Promise<CertificateAssetSpec | null> | null>(null);
-
   const requestSeqRef = useRef(0);
 
   const fetchVerification = (forceRefresh = false) => {
     setState('loading');
-    setConfettiComplete(false);
     setPreviewAvailable(true);
     const requestSeq = ++requestSeqRef.current;
     let cancelled = false;
@@ -121,10 +105,7 @@ export function VerifyClient({
   };
 
   useEffect(() => {
-    if (initialResult && initialResult.status !== 'error') {
-      return;
-    }
-
+    if (initialResult && initialResult.status !== 'error') return;
     const cancel = fetchVerification();
     return () => {
       if (cancel) cancel();
@@ -143,138 +124,19 @@ export function VerifyClient({
     }
   };
 
-  // -------------------------------------------------------------
-  // STATE 1: LOADING / VERIFYING INDICATOR (Authentic Magnifier Search)
-  // -------------------------------------------------------------
   if (state === 'loading') {
     return (
-      <div className="w-full flex flex-col items-center justify-center text-center animate-fade-in">
-        {/* Animated Authentic Magnifying Glass Search Graphic */}
-        <div className="relative flex items-center justify-center w-32 h-32 mb-7 select-none">
-          {/* Concentric Registry Ping Rings */}
-          <div className="absolute inset-1 rounded-full bg-emerald-500/10 verify-ping-1 pointer-events-none" />
-          <div className="absolute inset-1 rounded-full bg-emerald-500/10 verify-ping-2 pointer-events-none" />
-
-          {/* Underneath: Certificate Credential Sheet being scanned */}
-          <div className="absolute w-17 h-22 rounded-xl bg-white/95 border border-stone-200/90 shadow-2xs flex flex-col p-2.5 gap-1.5 pointer-events-none opacity-90 backdrop-blur-xs">
-            {/* Header pill / logo dot */}
-            <div className="flex items-center gap-1">
-              <div className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-              <div className="w-6 h-1 bg-stone-300 rounded-full" />
-            </div>
-            {/* Body content lines */}
-            <div className="w-full h-1 bg-stone-200/90 rounded-full mt-1" />
-            <div className="w-10 h-1 bg-stone-200/90 rounded-full" />
-            <div className="w-11 h-1 bg-stone-200/90 rounded-full" />
-            {/* Mini seal */}
-            <div className="mt-auto self-end w-4 h-4 rounded-full bg-emerald-50 border border-emerald-300/80 flex items-center justify-center">
-              <div className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
-            </div>
-          </div>
-
-          {/* Foreground: Magnifying Glass actively scanning and verifying */}
-          <div className="relative z-10 verify-magnifier-track pointer-events-none drop-shadow-sm">
-            <svg className="w-20 h-20" viewBox="0 0 76 76" fill="none">
-              <defs>
-                <linearGradient id="magnifierLens" x1="0%" y1="0%" x2="100%" y2="100%">
-                  <stop offset="0%" stopColor="#34D399" stopOpacity="0.25" />
-                  <stop offset="50%" stopColor="#FFFFFF" stopOpacity="0.45" />
-                  <stop offset="100%" stopColor="#059669" stopOpacity="0.2" />
-                </linearGradient>
-                <clipPath id="lensClip">
-                  <circle cx="32" cy="32" r="17.5" />
-                </clipPath>
-              </defs>
-
-              {/* Lens Outer Polished Rim */}
-              <circle
-                cx="32"
-                cy="32"
-                r="19"
-                stroke="#0F172A"
-                strokeWidth="3.5"
-                className="fill-white/85"
-              />
-
-              {/* Refractive Lens Glass Sheen */}
-              <circle cx="32" cy="32" r="17.5" fill="url(#magnifierLens)" />
-
-              {/* Inside the Lens: Active Cryptographic Reticle & Scanner */}
-              <g clipPath="url(#lensClip)">
-                {/* Optical Precision Ticks */}
-                <line x1="32" y1="17" x2="32" y2="23" stroke="#059669" strokeWidth="1.5" strokeLinecap="round" opacity="0.6" />
-                <line x1="32" y1="41" x2="32" y2="47" stroke="#059669" strokeWidth="1.5" strokeLinecap="round" opacity="0.6" />
-                <line x1="17" y1="32" x2="23" y2="32" stroke="#059669" strokeWidth="1.5" strokeLinecap="round" opacity="0.6" />
-                <line x1="41" y1="32" x2="47" y2="32" stroke="#059669" strokeWidth="1.5" strokeLinecap="round" opacity="0.6" />
-
-                {/* Laser Scanning Beam Sweeping Vertically */}
-                <line
-                  x1="15"
-                  y1="32"
-                  x2="49"
-                  y2="32"
-                  stroke="#10B981"
-                  strokeWidth="2.5"
-                  strokeLinecap="round"
-                  className="verify-lens-laser"
-                />
-
-                {/* Glass Light Reflection Highlight Arc */}
-                <path
-                  d="M20 23 A 15 15 0 0 1 40 18"
-                  stroke="#FFFFFF"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  opacity="0.85"
-                />
-              </g>
-
-              {/* Metallic Collar */}
-              <circle cx="45.5" cy="45.5" r="3" fill="#10B981" />
-
-              {/* Ergonomic Handle */}
-              <path
-                d="M46 46 L62 62"
-                stroke="#0F172A"
-                strokeWidth="5"
-                strokeLinecap="round"
-              />
-              <path
-                d="M48 48 L60 60"
-                stroke="#334155"
-                strokeWidth="2.5"
-                strokeLinecap="round"
-              />
-            </svg>
-          </div>
-        </div>
-
-        {/* Status Headline */}
-        <div className="max-w-md mx-auto">
-          <h1 className="page-title text-stone-900">
-            Verifying Certificate Authenticity
-          </h1>
-        </div>
+      <div className="w-full max-w-md mx-auto flex flex-col items-center text-center py-10 animate-fade-in" role="status">
+        <div className="size-8 rounded-full border-2 border-primary-200 border-t-primary-600 animate-spin mb-5" />
+        <h1 className="page-title text-stone-900">Checking certificate</h1>
+        <p className="mt-2 text-sm text-stone-500">One moment while we look it up…</p>
       </div>
     );
   }
 
-  // -------------------------------------------------------------
-  // STATE 2: VALID / OFFICIALLY VERIFIED (Checkmark & Confetti)
-  // -------------------------------------------------------------
   if (state.status === 'valid') {
     return (
       <div className="w-full">
-        {/* Celebratory Professional Confetti (Portaled to Full Viewport) */}
-        {!state.expired && !confettiComplete && (
-          <ConfettiCanvas trigger={true} onComplete={() => setConfettiComplete(true)} />
-        )}
-
-        {/* ----------------------------------------------------------- */}
-        {/* Editorial two-column layout: large certificate showcase on  */}
-        {/* the left (~60%), centered validation seal + record + share  */}
-        {/* stack vertically aligned on the right (~40%).               */}
-        {/* ----------------------------------------------------------- */}
         <div
           className={
             previewAvailable
@@ -291,144 +153,76 @@ export function VerifyClient({
             />
           )}
 
-          <div className="w-full max-w-md mx-auto flex flex-col items-center text-center">
-            {/* Redesigned High-Definition Verification Seal */}
-            {state.expired ? (
-              <Clock aria-hidden="true" className="mb-3 h-16 w-16 text-amber-600" />
-            ) : (
-              <div className="relative flex items-center justify-center verify-pop-badge mb-3">
-                {/* Ambient breathing aura glow behind seal */}
-                <div className="absolute w-32 h-32 rounded-full bg-emerald-400/25 blur-2xl pointer-events-none verify-aura-breath" />
-
-                {/* Micro-sparkles celebrating verification */}
-                <div className="absolute -top-1 -right-1 w-2.5 h-2.5 bg-emerald-400 rotate-45 rounded-[1px] verify-sparkle-1 pointer-events-none" />
-                <div className="absolute -bottom-1 -left-1 w-2 h-2 bg-amber-400 rotate-45 rounded-[1px] verify-sparkle-2 pointer-events-none" />
-
-                <svg className="w-20 h-20 relative z-10 drop-shadow-xs" viewBox="0 0 76 76" fill="none">
-                  {/* Ambient inner gradient fill disc */}
-                  <defs>
-                    <linearGradient id="sealDiscGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                      <stop offset="0%" stopColor="#ECFDF5" />
-                      <stop offset="100%" stopColor="#D1FAE5" />
-                    </linearGradient>
-                  </defs>
-                  <circle cx="38" cy="38" r="34" fill="url(#sealDiscGrad)" />
-                  {/* Animated outer stroke ring */}
-                  <circle
-                    cx="38"
-                    cy="38"
-                    r="34"
-                    pathLength={100}
-                    stroke="#10B981"
-                    strokeWidth="3.5"
-                    strokeLinecap="round"
-                    transform="rotate(-90 38 38)"
-                    className="verify-circle-draw"
-                  />
-                  {/* Animated checkmark vector */}
-                  <path
-                    d="M24 38.5 L33.5 48 L52 28"
-                    pathLength={100}
-                    stroke="#047857"
-                    strokeWidth="4.2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    className="verify-check-draw"
-                  />
-                </svg>
+          <div className="w-full max-w-md mx-auto rounded-3xl bg-white border border-app-border p-7 sm:p-8 shadow-[0_14px_40px_-24px_rgba(18,21,20,0.14)]">
+            <div className="flex items-center gap-4 animate-fade-in">
+              {state.expired ? (
+                <div className="size-12 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-center shrink-0">
+                  <Clock aria-hidden="true" className="size-6 text-amber-700" />
+                </div>
+              ) : (
+                <img src="/art/voxel-seal.svg" alt="" className="size-14 voxel-sticker shrink-0" />
+              )}
+              <div>
+                <h1 className="page-title">
+                  {state.expired ? 'Expired certificate' : 'Valid certificate'}
+                </h1>
+                <p className="mt-0.5 text-sm text-stone-500">
+                  {state.expired ? 'Past its valid date.' : 'Verified by WeCertify.'}
+                </p>
               </div>
+            </div>
+
+            {state.expired && state.expiresAt && (
+              <p
+                className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-sm text-amber-900"
+                role="status"
+              >
+                This certificate expired on {formatDate(state.expiresAt)}.
+              </p>
             )}
 
-            {/* Verification Headline */}
-            <div className="w-full mt-1 animate-fade-in" style={{ animationDelay: '150ms' }}>
-              <h1 className="page-title text-stone-900">
-                {state.expired ? 'Expired Certificate' : 'Valid Certificate'}
-              </h1>
-              {state.expired && state.expiresAt && (
-                <div
-                  className="mt-3 inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-amber-300 bg-amber-50"
-                  role="status"
-                >
-                  <Clock className="w-4 h-4 text-amber-600 shrink-0" />
-                  <p className="text-xs sm:text-sm font-semibold text-amber-800 text-left">
-                    This credential expired on {formatDate(state.expiresAt)} and is no longer current.
-                  </p>
-                </div>
-              )}
-            </div>
-
-            <div className="w-full mt-7 border-y border-stone-300/80 divide-y divide-stone-200/80 text-center sm:text-left">
-              {/* Certificate Holder */}
-              <div
-                className="py-3.5 sm:py-4 flex flex-col items-center sm:flex-row sm:items-center justify-between gap-1 sm:gap-4 verify-row-animate text-center sm:text-left"
-                style={{ animationDelay: '240ms' }}
-              >
-                <span className="text-sm font-medium text-stone-700 shrink-0 sm:w-40 text-center sm:text-left">
-                  Certificate Holder
-                </span>
-                <span className="text-sm font-semibold text-stone-900 break-words text-center sm:text-right">
+            <dl className="w-full mt-6 border-t border-app-border divide-y divide-app-border">
+              <div className="py-3 flex flex-col sm:flex-row sm:items-baseline justify-between gap-1 sm:gap-4 verify-row-animate">
+                <dt className="text-sm text-stone-500 shrink-0">Awarded to</dt>
+                <dd className="text-sm font-semibold text-stone-900 break-words sm:text-right">
                   {state.recipientName}
-                </span>
+                </dd>
               </div>
 
-              {/* Event */}
               {state.eventName && (
-                <div
-                  className="py-3.5 sm:py-4 flex flex-col items-center sm:flex-row sm:items-center justify-between gap-1 sm:gap-4 verify-row-animate text-center sm:text-left"
-                  style={{ animationDelay: '320ms' }}
-                >
-                  <span className="text-sm font-medium text-stone-700 shrink-0 sm:w-40 text-center sm:text-left">
-                    Event
-                  </span>
-                  <span className="text-sm font-semibold text-stone-900 break-words text-center sm:text-right">
+                <div className="py-3 flex flex-col sm:flex-row sm:items-baseline justify-between gap-1 sm:gap-4 verify-row-animate">
+                  <dt className="text-sm text-stone-500 shrink-0">Event</dt>
+                  <dd className="text-sm font-medium text-stone-900 break-words sm:text-right">
                     {state.eventName}
-                  </span>
+                  </dd>
                 </div>
               )}
 
-              {/* Issued By (account-level issuer name) */}
               {(state.issuedBy || defaultIssuedBy) && (
-                <div
-                  className="py-3.5 sm:py-4 flex flex-col items-center sm:flex-row sm:items-center justify-between gap-1 sm:gap-4 verify-row-animate text-center sm:text-left"
-                  style={{ animationDelay: '360ms' }}
-                >
-                  <span className="text-sm font-medium text-stone-700 shrink-0 sm:w-40 text-center sm:text-left">
-                    Issued By
-                  </span>
-                  <span className="text-sm font-semibold text-stone-900 break-words text-center sm:text-right">
+                <div className="py-3 flex flex-col sm:flex-row sm:items-baseline justify-between gap-1 sm:gap-4 verify-row-animate">
+                  <dt className="text-sm text-stone-500 shrink-0">Issued by</dt>
+                  <dd className="text-sm font-medium text-stone-900 break-words sm:text-right">
                     {state.issuedBy || defaultIssuedBy}
-                  </span>
+                  </dd>
                 </div>
               )}
 
-              {/* Registered Email */}
               {state.recipientEmail && (
-                <div
-                  className="py-3.5 sm:py-4 flex flex-col items-center sm:flex-row sm:items-center justify-between gap-1 sm:gap-4 verify-row-animate text-center sm:text-left"
-                  style={{ animationDelay: '400ms' }}
-                >
-                  <span className="text-sm font-medium text-stone-700 shrink-0 sm:w-40 text-center sm:text-left">
-                    Registered Email
-                  </span>
-                  <span className="text-sm font-semibold text-stone-900 break-all text-center sm:text-right">
+                <div className="py-3 flex flex-col sm:flex-row sm:items-baseline justify-between gap-1 sm:gap-4 verify-row-animate">
+                  <dt className="text-sm text-stone-500 shrink-0">Email</dt>
+                  <dd className="text-sm font-medium text-stone-900 break-all sm:text-right">
                     {state.recipientEmail}
-                  </span>
+                  </dd>
                 </div>
               )}
 
-              {/* Issue Date */}
-              <div
-                className="py-3.5 sm:py-4 flex flex-col items-center sm:flex-row sm:items-center justify-between gap-1 sm:gap-4 verify-row-animate text-center sm:text-left"
-                style={{ animationDelay: '480ms' }}
-              >
-                <span className="text-sm font-medium text-stone-700 shrink-0 sm:w-40 text-center sm:text-left">
-                  Issue Date
-                </span>
-                <span className="text-sm font-semibold text-stone-900 text-center sm:text-right">
+              <div className="py-3 flex flex-col sm:flex-row sm:items-baseline justify-between gap-1 sm:gap-4 verify-row-animate">
+                <dt className="text-sm text-stone-500 shrink-0">Date</dt>
+                <dd className="text-sm font-medium text-stone-900 tabular-nums sm:text-right">
                   {formatDate(state.issuedAt)}
-                </span>
+                </dd>
               </div>
-            </div>
+            </dl>
 
             <ShareRow eventName={state.eventName ?? ''} issuedBy={state.issuedBy || defaultIssuedBy || ''} />
           </div>
@@ -437,149 +231,57 @@ export function VerifyClient({
     );
   }
 
-  // -------------------------------------------------------------
-  // STATE 3: REVOKED (Animated Red Crossmark & Formal Notice)
-  // -------------------------------------------------------------
   if (state.status === 'revoked') {
     return (
-      <div className="w-full flex flex-col items-center text-center animate-fade-in">
-        {/* Animated SVG Red Crossmark */}
-        <div className="relative flex items-center justify-center verify-pop-badge mb-3">
-          <div className="absolute w-32 h-32 rounded-full bg-red-400/20 blur-2xl pointer-events-none verify-aura-breath" />
-
-          <svg className="w-22 h-22 relative z-10 drop-shadow-xs" viewBox="0 0 76 76" fill="none">
-            <circle cx="38" cy="38" r="34" className="fill-red-50" />
-            <circle
-              cx="38"
-              cy="38"
-              r="34"
-              pathLength={100}
-              stroke="#EF4444"
-              strokeWidth="3.5"
-              strokeLinecap="round"
-              transform="rotate(-90 38 38)"
-              className="verify-circle-draw"
-            />
-            <path
-              d="M26 26 L50 50"
-              pathLength={100}
-              stroke="#DC2626"
-              strokeWidth="4.2"
-              strokeLinecap="round"
-              className="verify-cross-draw-1"
-            />
-            <path
-              d="M50 26 L26 50"
-              pathLength={100}
-              stroke="#DC2626"
-              strokeWidth="4.2"
-              strokeLinecap="round"
-              className="verify-cross-draw-2"
-            />
-          </svg>
+      <div className="w-full max-w-md mx-auto rounded-3xl bg-white border border-app-border p-8 text-center animate-fade-in">
+        <div className="size-12 mx-auto rounded-2xl bg-red-50 border border-red-200 flex items-center justify-center mb-4">
+          <AlertTriangle className="size-6 text-red-700" aria-hidden="true" />
         </div>
-
-        {/* Revocation Headline */}
-        <div className="space-y-2 max-w-md mx-auto mt-2">
-          <h1 className="page-title text-stone-900">
-            Certificate Revoked
-          </h1>
-
-          <p className="text-sm sm:text-base font-semibold text-red-700 font-[600] leading-relaxed">
-            This certificate is no longer valid. It has been officially revoked in the verification registry.
-          </p>
-        </div>
-      </div>
-    );
-  }
-
-  // -------------------------------------------------------------
-  // STATE 4: NOT FOUND / UNVERIFIED
-  // -------------------------------------------------------------
-  if (state.status === 'not_found') {
-    return (
-      <div className="w-full flex flex-col items-center justify-center text-center animate-fade-in">
-        {/* Animated Amber Query Mark */}
-        <div className="relative flex items-center justify-center verify-pop-badge mb-3">
-          <div className="absolute w-28 h-28 rounded-full bg-amber-400/20 blur-2xl pointer-events-none" />
-
-          <svg className="w-22 h-22 relative z-10 drop-shadow-xs" viewBox="0 0 76 76" fill="none">
-            <circle cx="38" cy="38" r="34" className="fill-amber-50" />
-            <circle
-              cx="38"
-              cy="38"
-              r="34"
-              pathLength={100}
-              stroke="#F59E0B"
-              strokeWidth="3.5"
-              strokeLinecap="round"
-              transform="rotate(-90 38 38)"
-              className="verify-circle-draw"
-            />
-            {/* Question / exclamation stem */}
-            <path
-              d="M38 24 L38 41 M38 51 L38.02 51"
-              stroke="#D97706"
-              strokeWidth="4.2"
-              strokeLinecap="round"
-              className="verify-cross-draw-1"
-            />
-          </svg>
-        </div>
-
-        <div className="space-y-2 max-w-md mx-auto mt-2">
-          <h1 className="page-title text-stone-900">
-            Certificate Not Found
-          </h1>
-
-          <p className="text-sm sm:text-base font-semibold text-stone-600 font-[600] leading-relaxed">
-            No issued credential matches this identifier in our verification registry. Please ensure the link or QR code is intact and was generated via WeCertify.
-          </p>
-        </div>
-      </div>
-    );
-  }
-
-  // -------------------------------------------------------------
-  // STATE 5: RATE LIMITED OR SERVICE ERROR
-  // -------------------------------------------------------------
-  return (
-    <div className="w-full flex flex-col items-center justify-center text-center animate-fade-in">
-      <div className="w-16 h-16 rounded-full bg-stone-100 flex items-center justify-center mb-4 text-stone-500 border border-stone-200">
-        <AlertTriangle className="w-8 h-8 text-stone-600" />
-      </div>
-
-      <div className="space-y-2 max-w-md mx-auto">
-        <h1 className="page-title text-stone-900">
-          {state.status === 'rate_limited' ? 'Too Many Requests' : 'Verification Unavailable'}
-        </h1>
-
-        <p className="text-sm sm:text-base font-semibold text-stone-600 font-[600] leading-relaxed">
-          {state.status === 'rate_limited'
-            ? state.detail || 'Rate limit reached. Please wait a moment before trying again.'
-            : state.detail || 'The verification service is momentarily unable to reach the registry.'}
+        <h1 className="page-title">Certificate revoked</h1>
+        <p className="mt-2.5 text-sm leading-relaxed text-stone-500">
+          This certificate is no longer valid. The organizer has cancelled it.
         </p>
       </div>
+    );
+  }
 
-      <div className="mt-7">
-        <button
-          type="button"
-          onClick={() => fetchVerification(true)}
-          className="inline-flex items-center gap-2 px-4.5 py-2.5 bg-stone-900 hover:bg-stone-800 text-white rounded-lg text-sm font-semibold transition-all shadow-2xs hover:shadow-xs active:scale-[0.98]"
-        >
-          <RotateCcw className="w-3.5 h-3.5" />
-          <span>Try Again</span>
-        </button>
+  if (state.status === 'not_found') {
+    return (
+      <div className="w-full max-w-md mx-auto rounded-3xl bg-white border border-app-border p-8 text-center animate-fade-in">
+        <img src="/art/voxel-qr.svg" alt="" className="size-14 mx-auto mb-4 voxel-sticker opacity-80" />
+        <h1 className="page-title">Certificate not found</h1>
+        <p className="mt-2.5 text-sm leading-relaxed text-stone-500">
+          We couldn’t find a certificate matching this link. Please check the link or scan the QR code again.
+        </p>
       </div>
+    );
+  }
+
+  return (
+    <div className="w-full max-w-md mx-auto rounded-3xl bg-white border border-app-border p-8 text-center animate-fade-in">
+      <div className="size-12 mx-auto rounded-2xl bg-app-surface flex items-center justify-center mb-4">
+        <AlertTriangle className="size-6 text-stone-500" aria-hidden="true" />
+      </div>
+      <h1 className="page-title">
+        {state.status === 'rate_limited' ? 'Too many checks' : 'Unable to check right now'}
+      </h1>
+      <p className="mt-2.5 text-sm leading-relaxed text-stone-500">
+        {state.status === 'rate_limited'
+          ? state.detail || 'Please wait a moment and try again.'
+          : state.detail || 'Please try again in a moment.'}
+      </p>
+      <button
+        type="button"
+        onClick={() => fetchVerification(true)}
+        className="brick-btn-dark mt-6 inline-flex items-center gap-2 px-5 py-2.5 rounded-full text-sm font-semibold cursor-pointer"
+      >
+        <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+        <span>Try again</span>
+      </button>
     </div>
   );
 }
 
-/**
- * Share actions under the verification record: LinkedIn "Add to profile",
- * an X post, and copy-link. Recipient sharing is the product's organic
- * growth loop — every post links back to this verification page.
- */
 function ShareRow({ eventName, issuedBy }: { eventName: string; issuedBy: string }) {
   const [copied, setCopied] = useState(false);
   const pageUrl = typeof window !== 'undefined' ? window.location.href : '';
@@ -595,17 +297,17 @@ function ShareRow({ eventName, issuedBy }: { eventName: string; issuedBy: string
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch {
-      // Clipboard unavailable (permissions/insecure context) — ignore.
+      // Clipboard unavailable.
     }
   };
 
   return (
-    <div className="w-full max-w-md mx-auto mt-6 flex items-center justify-center gap-2 flex-wrap animate-fade-in" style={{ animationDelay: '560ms' }}>
+    <div className="w-full mt-6 flex items-center gap-2 flex-wrap animate-fade-in">
       <a
         href={linkedIn}
         target="_blank"
         rel="noopener noreferrer"
-        className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-stone-700 bg-white border border-stone-300 rounded-lg hover:border-stone-500 hover:bg-stone-50 transition-colors"
+        className="brick-btn-soft inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-full"
       >
         <LinkedInGlyph className="w-3.5 h-3.5 text-[#0a66c2]" />
         Add to LinkedIn
@@ -614,7 +316,7 @@ function ShareRow({ eventName, issuedBy }: { eventName: string; issuedBy: string
         href={tweet}
         target="_blank"
         rel="noopener noreferrer"
-        className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-stone-700 bg-white border border-stone-300 rounded-lg hover:border-stone-500 hover:bg-stone-50 transition-colors"
+        className="brick-btn-soft inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-full"
       >
         <XGlyph className="w-3 h-3 text-stone-900" />
         Share on X
@@ -622,16 +324,16 @@ function ShareRow({ eventName, issuedBy }: { eventName: string; issuedBy: string
       <button
         type="button"
         onClick={() => void copy()}
-        className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-stone-700 bg-white border border-stone-300 rounded-lg hover:border-stone-500 hover:bg-stone-50 transition-colors cursor-pointer"
+        className="brick-btn-soft inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-full cursor-pointer"
       >
         {copied ? (
           <>
-            <Check className="w-3.5 h-3.5 text-emerald-600" />
-            Copied!
+            <Check className="w-3.5 h-3.5 text-primary-700" aria-hidden="true" />
+            Copied
           </>
         ) : (
           <>
-            <Link2 className="w-3.5 h-3.5 text-stone-400" />
+            <Link2 className="w-3.5 h-3.5 text-stone-500" aria-hidden="true" />
             Copy link
           </>
         )}
@@ -639,7 +341,6 @@ function ShareRow({ eventName, issuedBy }: { eventName: string; issuedBy: string
     </div>
   );
 }
-
 
 function LinkedInGlyph({ className }: { className?: string }) {
   return (

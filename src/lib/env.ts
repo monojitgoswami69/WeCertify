@@ -104,6 +104,9 @@ export function assertProductionConfig(): void {
   if (!env.JWT_SECRET || env.JWT_SECRET.length < 32) {
     problems.push('JWT_SECRET must be set to at least 32 characters in production');
   }
+  if (env.BETTER_AUTH_SECRET !== undefined && env.BETTER_AUTH_SECRET.length < 32) {
+    problems.push('BETTER_AUTH_SECRET must be set to at least 32 characters when configured in production');
+  }
   if (!env.DATABASE_URL) problems.push('DATABASE_URL must be set in production');
   if (problems.length > 0) {
     throw new Error(`Refusing to run with an insecure production configuration:\n  ${problems.join('\n  ')}`);

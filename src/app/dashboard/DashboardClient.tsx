@@ -4,10 +4,6 @@ import { useState, useEffect, useMemo, useCallback, useRef, Suspense } from 'rea
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import {
-  Award,
-  Calendar,
-  CheckCircle2,
-  Clock,
   ExternalLink,
   FileSpreadsheet,
   Plus,
@@ -21,8 +17,6 @@ import {
   Copy,
   Download,
   Mail,
-  ChevronDown,
-  ChevronUp,
   CalendarDays,
 } from 'lucide-react';
 import { useAuthStore } from '../../store/useAuthStore';
@@ -358,7 +352,10 @@ function DashboardContent() {
         )
       );
     } catch (err) {
-      alert(err instanceof Error ? err.message : `Failed to ${actionName} certificate`);
+      setCertificateNotice({
+        text: err instanceof Error ? err.message : `Failed to ${actionName} certificate`,
+        error: true,
+      });
     } finally {
       setUpdatingCertId(null);
     }
@@ -404,7 +401,7 @@ function DashboardContent() {
       activeParticipantCount: detailedEventSummary?.activeCount ?? 0,
       revokedParticipantCount: detailedEventSummary?.revokedCount ?? 0,
     };
-  }, [participants, detailedEventSummary]);
+  }, [detailedEventSummary]);
 
   // Filtered list of participants within detailed view
   const filteredParticipants = useMemo(() => {
@@ -443,16 +440,16 @@ function DashboardContent() {
             </Link>
           )}
           {/* Quick link to Canvas Studio */}
-          <button
-            type="button"
-            onClick={handleOpenNewStudio}
-            className="inline-flex min-h-10 items-center gap-2 rounded-md border border-app-border bg-white px-2.5 text-sm font-semibold text-slate-800 hover:bg-app-background hover:text-primary-700 sm:px-3.5"
-            aria-label="Canvas Studio"
-            title="Open Certificate Canvas Studio"
-          >
-            <Palette className="size-4" aria-hidden="true" />
-            <span className="hidden sm:inline">Canvas Studio</span>
-          </button>
+            <button
+              type="button"
+              onClick={handleOpenNewStudio}
+              className="brick-btn-dark inline-flex min-h-9 items-center gap-2 rounded-full px-4 text-sm font-semibold cursor-pointer"
+              aria-label="Canvas Studio"
+              title="Open Certificate Canvas Studio"
+            >
+              <Palette className="size-4" aria-hidden="true" />
+              <span className="hidden sm:inline">Canvas Studio</span>
+            </button>
 
       </WeCertifyHeader>
       <MailQueueBanner />
@@ -468,12 +465,12 @@ function DashboardContent() {
         {selectedEventKey ? (
           <div key={`event-${selectedEventKey}`} className="animate-fade-in space-y-4">
             {/* Detailed View Header & Back Button Directly On Page */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 sm:pb-3.5 border-b border-[#E5DAC3] min-h-[58px]">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 sm:pb-3.5 border-b border-app-border min-h-[58px]">
               <div className="flex items-center gap-2 min-w-0">
                 <button
                   type="button"
                   onClick={handleBackToEventsList}
-                  className="flex items-center justify-center text-slate-500 hover:text-slate-900 transition-colors p-1.5 -ml-1.5 rounded-lg hover:bg-[#EFE5D0]/70 active:scale-90 shrink-0 cursor-pointer"
+                  className="flex items-center justify-center text-slate-500 hover:text-slate-900 transition-colors p-1.5 -ml-1.5 rounded-lg hover:bg-app-surface active:scale-90 shrink-0 cursor-pointer"
                   title="Back to Registered Events"
                   aria-label="Back to Registered Events"
                 >
@@ -502,9 +499,9 @@ function DashboardContent() {
                   type="button"
                   onClick={handleExportEventCsv}
                   disabled={!detailedEventSummary?.certificateCount}
-                  className="h-9 inline-flex items-center gap-1.5 px-3 bg-white hover:bg-slate-100 text-slate-800 hover:text-slate-900 border border-[#E5DAC3] rounded-lg text-sm font-semibold transition-all cursor-pointer shadow-2xs hover:shadow-xs active:scale-[0.98] disabled:opacity-50"
+                  className="brick-btn-soft h-9 inline-flex items-center gap-1.5 px-4 rounded-full text-sm font-semibold cursor-pointer disabled:opacity-50"
                 >
-                  <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                  <FileSpreadsheet className="w-3.5 h-3.5 text-primary-700 shrink-0" />
                   <span>Export CSV</span>
                 </button>
 
@@ -512,7 +509,7 @@ function DashboardContent() {
                   type="button"
                   onClick={handleCopyEvent}
                   disabled={!detailedEventSummary?.eventId}
-                  className="h-9 inline-flex items-center gap-1.5 px-3.5 bg-primary-600 hover:bg-primary-700 text-white rounded-lg text-xs sm:text-sm font-semibold transition-all cursor-pointer disabled:opacity-50"
+                  className="brick-btn-dark h-9 inline-flex items-center gap-1.5 px-4 rounded-full text-xs sm:text-sm font-semibold cursor-pointer disabled:opacity-50"
                 >
                   <Copy className="h-4 w-4" />
                   Make a copy
@@ -521,7 +518,7 @@ function DashboardContent() {
             </div>
 
             {detailedEventSummary?.eventId && (
-              <div className="flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-6 py-3 px-4 rounded-xl border border-[#E5DAC3] bg-white/60 text-xs sm:text-sm">
+              <div className="flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-8 py-3 border-b border-app-border text-xs sm:text-sm">
                 {/* Verification activity (opt-in aggregate counting) */}
                 <div className="flex items-center gap-3 min-w-0">
                   <button
@@ -654,14 +651,32 @@ function DashboardContent() {
             </div>
 
             {/* Detailed Table Directly On Page */}
-            {(page > 0 || hasMore) && <nav aria-label="Recipient pages" className="flex gap-4 text-sm">
-              <button disabled={!page || loadingDetails} onClick={() => setPage(p => p-1)}>Previous</button><span>Page {page+1}</span>
-              <button disabled={!hasMore || loadingDetails} onClick={() => setPage(p => p+1)}>Next</button></nav>}
-            <div className="border-2 border-[#E5DAC3] rounded-xl overflow-hidden bg-white shadow-2xs">
+            {(page > 0 || hasMore) && (
+              <nav aria-label="Recipient pages" className="flex items-center gap-3 text-sm">
+                <button
+                  type="button"
+                  disabled={!page || loadingDetails}
+                  onClick={() => setPage(p => p - 1)}
+                  className="px-3 py-1.5 rounded-md border border-app-border text-stone-800 hover:border-stone-900 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                >
+                  Previous
+                </button>
+                <span className="text-stone-600 tabular-nums">Page {page + 1}</span>
+                <button
+                  type="button"
+                  disabled={!hasMore || loadingDetails}
+                  onClick={() => setPage(p => p + 1)}
+                  className="px-3 py-1.5 rounded-md border border-app-border text-stone-800 hover:border-stone-900 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                >
+                  Next
+                </button>
+              </nav>
+            )}
+            <div className="border-y border-app-border overflow-hidden">
               {loadingDetails ? (
-                <div className="py-6 px-3.5 space-y-2.5">
+                <div className="py-6 space-y-2.5">
                   {[1, 2, 3, 4].map((n) => (
-                    <div key={n} className="h-8 bg-stone-100 rounded-lg animate-pulse" />
+                    <div key={n} className="h-8 bg-stone-200/60 rounded animate-pulse" />
                   ))}
                 </div>
               ) : filteredParticipants.length === 0 ? (
@@ -677,7 +692,7 @@ function DashboardContent() {
                 <div className="overflow-x-auto">
                   <table className="w-full text-xs border-collapse">
                     <thead>
-                      <tr className="bg-[#FBF4E2] border-b-2 border-[#E5DAC3] text-xs font-semibold text-[#554633]">
+                      <tr className="bg-app-header border-b border-app-border text-xs font-semibold text-stone-700">
                         <th className="py-2.5 sm:py-3 px-3 w-10 text-right">#</th>
                         <th className="py-2.5 sm:py-3 px-3 text-left">Participant Name</th>
                         <th className="py-2.5 sm:py-3 px-3 text-right w-44">Email</th>
@@ -687,7 +702,7 @@ function DashboardContent() {
                         <th className="py-2.5 sm:py-3 px-3 text-right w-28">Actions</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[#EFE5D0] font-normal text-slate-800">
+                    <tbody className="divide-y divide-app-border font-normal text-stone-800">
                       {filteredParticipants.map((cert, index) => {
                         const isRevoked = cert.status === 'revoked';
                         const isStatic = cert.status === 'static';
@@ -806,13 +821,14 @@ function DashboardContent() {
           /* ========================================================= */
           <div key="events-list" className="animate-fade-in space-y-4">
             {/* Top Section Directly On Page */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 sm:pb-3.5 border-b border-[#E5DAC3] min-h-[58px]">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 sm:pb-3.5 border-b border-app-border min-h-[58px]">
               <div>
-                <h1 className="page-title text-slate-900">
-                  Registered Events &amp; Certificates
+                <h1 className="page-title text-stone-900 flex items-center gap-3">
+                  <img src="/art/voxel-diploma.svg" alt="" className="w-10 sm:w-12 -rotate-6" />
+                  Events &amp; Certificates
                 </h1>
-                <p className="mt-1 text-sm leading-relaxed text-stone-700">
-                  Open an event to view recipients, download certificates, or manage revocations.
+                <p className="mt-1 text-sm leading-relaxed text-stone-500">
+                  Pick an event to view recipients, download PDFs, or send emails.
                 </p>
               </div>
 
@@ -820,7 +836,7 @@ function DashboardContent() {
                 <button
                   type="button"
                   onClick={handleOpenNewStudio}
-                  className="h-9 inline-flex items-center gap-2 px-3.5 bg-primary-600 hover:bg-primary-700 text-white rounded-lg text-sm font-semibold transition-all shadow-2xs hover:shadow-xs cursor-pointer active:scale-[0.98]"
+                  className="brick-btn-dark h-10 inline-flex items-center gap-2 px-4 rounded-full text-sm font-semibold cursor-pointer"
                 >
                   <Plus className="w-4 h-4 stroke-[2.25] shrink-0" />
                   <span>Add New Certificates</span>
@@ -858,8 +874,8 @@ function DashboardContent() {
 
             {/* List of Present Records Directly On Page */}
             {loading && events.length === 0 ? (
-              <div className="border-2 border-[#E5DAC3] rounded-xl overflow-hidden bg-white shadow-2xs divide-y divide-[#EFE5D0]">
-                <div className="hidden md:grid dashboard-events-grid px-3.5 py-2.5 sm:py-3 text-xs font-semibold text-[#554633] bg-[#FBF4E2] border-b-2 border-[#E5DAC3]">
+              <div className="border-y border-app-border overflow-hidden divide-y divide-app-border">
+                <div className="hidden md:grid dashboard-events-grid px-3 py-2.5 sm:py-3 text-xs font-semibold text-stone-700 bg-app-header border-b border-app-border">
                   <div className="text-left">Event Name</div>
                   <div className="text-right">Date Issued</div>
                   <div className="text-right">Records</div>
@@ -868,16 +884,16 @@ function DashboardContent() {
                   <div></div>
                 </div>
                 {[1, 2, 3, 4].map((n) => (
-                  <div key={n} className="px-3.5 py-2 sm:py-2.5 animate-pulse dashboard-events-grid gap-1.5 md:gap-0">
+                  <div key={n} className="px-3 py-2.5 animate-pulse dashboard-events-grid gap-1.5 md:gap-0">
                     <div className="space-y-1 pr-3">
-                      <div className="h-4 w-44 bg-stone-200 rounded" />
-                      <div className="h-3 w-28 bg-stone-100 rounded" />
+                      <div className="h-4 w-44 bg-stone-200/70 rounded" />
+                      <div className="h-3 w-28 bg-stone-200/50 rounded" />
                     </div>
-                    <div className="h-4 w-24 bg-stone-100 rounded md:ml-auto" />
-                    <div className="h-4 w-16 bg-stone-100 rounded md:ml-auto" />
-                    <div className="h-4 w-16 bg-stone-100 rounded md:ml-auto" />
-                    <div className="h-4 w-16 bg-stone-100 rounded md:ml-auto" />
-                    <div className="h-4 w-4 bg-stone-100 rounded md:ml-auto" />
+                    <div className="h-4 w-24 bg-stone-200/50 rounded md:ml-auto" />
+                    <div className="h-4 w-16 bg-stone-200/50 rounded md:ml-auto" />
+                    <div className="h-4 w-16 bg-stone-200/50 rounded md:ml-auto" />
+                    <div className="h-4 w-16 bg-stone-200/50 rounded md:ml-auto" />
+                    <div className="h-4 w-4 bg-stone-200/50 rounded md:ml-auto" />
                   </div>
                 ))}
               </div>
@@ -893,9 +909,9 @@ function DashboardContent() {
                 </p>
               </section>
             ) : (
-              <div className="border-2 border-[#E5DAC3] rounded-xl overflow-hidden bg-white shadow-2xs">
+              <div className="border-y border-app-border overflow-hidden">
                 {/* Desktop Column Header */}
-                <div className="hidden md:grid dashboard-events-grid px-3.5 py-2.5 sm:py-3 text-xs font-semibold text-[#554633] bg-[#FBF4E2] border-b-2 border-[#E5DAC3]">
+                <div className="hidden md:grid dashboard-events-grid px-3 py-2.5 sm:py-3 text-xs font-semibold text-stone-700 bg-app-header border-b border-app-border">
                   <div className="text-left">Event Name</div>
                   <div className="text-right">Date Issued</div>
                   <div className="text-right">Records</div>
@@ -905,7 +921,7 @@ function DashboardContent() {
                 </div>
 
                 {/* Direct On-Page Rows */}
-                <div className="divide-y divide-[#EFE5D0]">
+                <div className="divide-y divide-app-border">
                   {filteredEvents.map((event) => (
                     <div
                       key={event.eventId ?? event.eventName}
@@ -939,7 +955,7 @@ function DashboardContent() {
                       </div>
 
                       {/* Columns 3, 4, 5: Metrics (Records, Active, Revoked) */}
-                      <div className="flex md:contents items-center justify-between pt-1 border-t border-[#EFE5D0] md:border-t-0 md:pt-0">
+                      <div className="flex md:contents items-center justify-between pt-1 border-t border-app-border md:border-t-0 md:pt-0">
                         {/* Records */}
                         <div className="text-xs whitespace-nowrap md:text-right">
                           <span className="font-bold text-slate-900 tabular-nums">{event.certificateCount}</span>
@@ -987,7 +1003,7 @@ export default function DashboardPage() {
   return (
     <Suspense
       fallback={
-        <div className="min-h-screen flex items-center justify-center bg-[#FBFAF5]" style={{ backgroundColor: '#FBFAF5' }}>
+        <div className="min-h-screen flex items-center justify-center bg-white">
           <div className="flex flex-col items-center gap-3 text-center">
             <div className="w-8 h-8 border-4 border-primary-600 border-t-transparent rounded-full animate-spin"></div>
             <p className="text-slate-600 text-xs font-medium">Loading dashboard...</p>

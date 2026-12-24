@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { authorizeAdmin, ok } from '../_guard';
 import { mutationAllowed, forbiddenCsrfResponse } from '../../../../lib/server-auth';
+import { readObjectBody } from '../../../../lib/request-body';
 import {
   listPlatformAccess,
   addToPlatformAccess,
@@ -35,7 +36,9 @@ export async function POST(request: Request) {
   const { admin, denial } = await authorizeAdmin(request);
   if (denial) return denial;
 
-  const result = grantSchema.safeParse(await request.json().catch(() => null));
+  const { body, denial: bodyDenial } = await readObjectBody(request, 16_384);
+  if (bodyDenial) return bodyDenial;
+  const result = grantSchema.safeParse(body);
   if (!result.success) {
     return NextResponse.json({ detail: 'Enter a valid email and role' }, { status: 400 });
   }
@@ -50,7 +53,9 @@ export async function PUT(request: Request) {
   const { admin, denial } = await authorizeAdmin(request);
   if (denial) return denial;
 
-  const result = issuanceSchema.safeParse(await request.json().catch(() => null));
+  const { body, denial: bodyDenial } = await readObjectBody(request, 16_384);
+  if (bodyDenial) return bodyDenial;
+  const result = issuanceSchema.safeParse(body);
   if (!result.success) {
     return NextResponse.json({ detail: 'Enter a valid email and issuance permission' }, { status: 400 });
   }
@@ -66,7 +71,9 @@ export async function PATCH(request: Request) {
   if (denial) return denial;
   if (admin.role !== 'super_admin') return accessDenied();
 
-  const result = limitsSchema.safeParse(await request.json().catch(() => null));
+  const { body, denial: bodyDenial } = await readObjectBody(request, 16_384);
+  if (bodyDenial) return bodyDenial;
+  const result = limitsSchema.safeParse(body);
   if (!result.success) {
     return NextResponse.json({
       detail: `Enter whole numbers from 1 to ${MAX_MAILS_PER_MINUTE} per minute and 1 to ${MAX_MAILS_PER_SECOND} per second`,

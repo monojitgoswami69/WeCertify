@@ -1,10 +1,5 @@
 'use client';
 
-/**
- * Last-resort boundary for errors raised in the root layout itself. Must
- * render its own <html>/<body> (Next replaces the root layout when this
- * fires), so it deliberately uses inline styles and no app CSS dependencies.
- */
 export default function GlobalError({
   error,
   reset,
@@ -14,67 +9,30 @@ export default function GlobalError({
 }) {
   return (
     <html lang="en">
-      <body style={{ margin: 0, fontFamily: 'system-ui, sans-serif', background: '#f8fafc' }}>
-        <div
-          style={{
-            minHeight: '100vh',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: '24px',
-          }}
-        >
-          <div
-            style={{
-              maxWidth: '420px',
-              width: '100%',
-              background: '#fff',
-              borderRadius: '16px',
-              border: '1px solid #e2e8f0',
-              boxShadow: '0 20px 25px -5px rgba(0,0,0,0.1)',
-              padding: '32px',
-              textAlign: 'center',
-            }}
-          >
-            <div
-              style={{
-                width: '64px',
-                height: '64px',
-                margin: '0 auto 16px',
-                borderRadius: '9999px',
-                background: '#fee2e2',
-                color: '#dc2626',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                fontSize: '28px',
-              }}
-            >
-              ⚠
-            </div>
-            <h2 style={{ fontSize: '20px', fontWeight: 700, color: '#1e293b', margin: '0 0 8px' }}>
-              Application error
-            </h2>
-            <p style={{ fontSize: '14px', color: '#64748b', lineHeight: 1.6, margin: '0 0 24px' }}>
-              The application hit an unexpected error and could not render. Reloading usually fixes
-              it; if it persists, contact your administrator.
+      <head><link rel="stylesheet" href="/brand.css" /></head>
+      <body style={{ margin: 0, fontFamily: 'var(--ui, system-ui)', background: '#ffffff', color: '#171719' }}>
+        <main style={{ minHeight: '100dvh', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '24px' }}>
+          <div style={{ maxWidth: '420px', width: '100%', borderRadius: '24px', border: '1px solid #e6e6eb', padding: '32px', textAlign: 'center' }}>
+            <h1 style={{ font: '400 38px/1.05 var(--display)', margin: '0 0 8px' }}>
+              Something went wrong
+            </h1>
+            <p style={{ fontSize: '14px', color: '#62626c', lineHeight: 1.6, margin: '0 0 20px' }}>
+              Reload the page to continue. If this keeps happening, contact your organizer admin.
             </p>
             {error?.digest && (
-              <p style={{ fontSize: '11px', color: '#94a3b8', fontFamily: 'monospace', margin: '0 0 24px' }}>
+              <p style={{ fontSize: '12px', color: '#62626c', fontFamily: 'monospace', margin: '0 0 20px' }}>
                 ref: {error.digest}
               </p>
             )}
             <button
+              type="button"
               onClick={reset}
               style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '8px',
-                padding: '10px 20px',
-                background: '#4f46e5',
+                padding: '10px 22px',
+                background: '#171719',
                 color: '#fff',
                 border: 'none',
-                borderRadius: '12px',
+                borderRadius: '999px',
                 fontSize: '14px',
                 fontWeight: 600,
                 cursor: 'pointer',
@@ -83,7 +41,7 @@ export default function GlobalError({
               Reload
             </button>
           </div>
-        </div>
+        </main>
       </body>
     </html>
   );

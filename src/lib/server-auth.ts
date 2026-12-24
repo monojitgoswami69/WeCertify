@@ -6,6 +6,7 @@ import { getAuth, getAuthSecret } from './auth';
 const DEV_JWT_SECRET = 'certify_dev_only_insecure_jwt_secret';
 const DEV_AUTH_PASSWORD = 'admin123';
 const MIN_SECRET_LENGTH = 32;
+const MIN_ADMIN_PASSWORD_LENGTH = 12;
 
 let warnedInsecureDefaults = false;
 function warnInsecureDefaultsOnce() {
@@ -53,7 +54,7 @@ export function getPasswordCredentials(): { email: string; password: string } | 
 
   const password = env.AUTH_PASSWORD;
   if (password) {
-    if (isProduction() && password === DEV_AUTH_PASSWORD) return null;
+    if (isProduction() && (password === DEV_AUTH_PASSWORD || password.length < MIN_ADMIN_PASSWORD_LENGTH)) return null;
     return { email, password };
   }
   if (isProduction()) return null;
@@ -63,7 +64,6 @@ export function getPasswordCredentials(): { email: string; password: string } | 
 
 export interface VerifiedSession {
   userId: string;
-  issuedAt: number | null;
   issuedAtMs: number | null;
   token: string;
 }
@@ -148,7 +148,6 @@ export async function getSessionFromRequest(request: Request): Promise<VerifiedS
     const createdAt = result.session.createdAt ? new Date(result.session.createdAt).getTime() : null;
     return {
       userId: result.user.id,
-      issuedAt: createdAt === null ? null : Math.floor(createdAt / 1000),
       issuedAtMs: createdAt,
       token: result.session.token,
     };

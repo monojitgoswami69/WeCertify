@@ -1,12 +1,7 @@
 'use client';
 
-import { AlertTriangle, RefreshCw } from 'lucide-react';
+import { RefreshCw } from 'lucide-react';
 
-/**
- * Route-segment error boundary (dashboard, verify, login, …). Keeps the
- * existing editor-level ErrorBoundary company: an unhandled client error
- * anywhere now shows a branded recovery screen instead of Next's default.
- */
 export default function Error({
   error,
   reset,
@@ -15,28 +10,29 @@ export default function Error({
   reset: () => void;
 }) {
   return (
-    <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
-      <div className="max-w-md w-full bg-white rounded-2xl shadow-xl border border-slate-200 p-8 text-center">
-        <div className="w-16 h-16 bg-red-100 text-red-600 rounded-full flex items-center justify-center mx-auto mb-4">
-          <AlertTriangle className="w-8 h-8" />
-        </div>
-        <h2 className="text-xl font-bold text-slate-800 mb-2">Something went wrong</h2>
-        <p className="text-slate-500 text-sm mb-6 leading-relaxed">
-          An unexpected error occurred while loading this page.
+    <main className="min-h-dvh bg-white text-stone-900 flex items-center justify-center px-6 py-16">
+      <div className="w-full max-w-md rounded-3xl bg-white border border-app-border p-8 text-center shadow-[0_14px_40px_-24px_rgba(18,21,20,0.14)] space-y-4">
+        <img src="/art/voxel-qr.svg" alt="" className="size-14 mx-auto voxel-sticker opacity-85" />
+        <h1 className="page-title text-stone-900">Something went wrong</h1>
+        <p className="text-sm leading-relaxed text-stone-500">
+          We couldn’t load this page. Try again in a moment.
         </p>
         {error?.message && (
-          <pre className="p-3 bg-slate-100 rounded-lg text-xs text-red-600 font-mono overflow-x-auto text-left mb-6 max-h-32">
+          <pre className="rounded-xl bg-app-surface border border-app-border px-3 py-2 text-xs text-red-800 font-mono overflow-x-auto text-left max-h-28">
             {error.message}
           </pre>
         )}
-        <button
-          onClick={reset}
-          className="inline-flex items-center gap-2 px-5 py-2.5 bg-primary-600 hover:bg-primary-700 text-white rounded-xl font-medium transition-colors shadow-lg shadow-primary-600/25"
-        >
-          <RefreshCw className="w-4 h-4" />
-          Try again
-        </button>
+        <div className="pt-2">
+          <button
+            type="button"
+            onClick={reset}
+            className="brick-btn-dark inline-flex items-center gap-2 px-5 py-2.5 rounded-full text-sm font-semibold cursor-pointer"
+          >
+            <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+            Try again
+          </button>
+        </div>
       </div>
-    </div>
+    </main>
   );
 }

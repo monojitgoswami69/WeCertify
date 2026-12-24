@@ -42,7 +42,7 @@ function createAuth() {
       },
     }),
     emailAndPassword: {
-      enabled: true,
+      enabled: false,
       disableSignUp: true,
     },
     user: {

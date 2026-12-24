@@ -151,7 +151,7 @@ function AdminConsole() {
         ) : (
           <>
             <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-              <h1 className="page-title">Admin console</h1>
+              <h1 className="page-title flex items-center gap-3"><img src="/art/voxel-rosette.svg" alt="" className="h-10 rotate-6" />Admin console</h1>
               <button
                 type="button"
                 onClick={() => void loadAll()}
@@ -222,9 +222,27 @@ function AdminConsole() {
                 </div>
               )}
               {tab === 'overview' && !unavailable && <AdminOverview overview={overview} accounts={accounts} />}
-              {tab === 'overview' && (page > 0 || hasMore) && <nav aria-label="Account pages" className="mt-4 flex gap-4 text-sm">
-                <button disabled={!page || loading} onClick={() => setPage(p => p-1)}>Previous</button><span>Page {page+1}</span>
-                <button disabled={!hasMore || loading} onClick={() => setPage(p => p+1)}>Next</button></nav>}
+              {tab === 'overview' && (page > 0 || hasMore) && (
+                <nav aria-label="Account pages" className="mt-5 flex items-center gap-3 text-sm">
+                  <button
+                    type="button"
+                    disabled={!page || loading}
+                    onClick={() => setPage(p => p - 1)}
+                    className="px-3 py-1.5 rounded-md border border-app-border text-stone-800 hover:border-stone-900 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                  >
+                    Previous
+                  </button>
+                  <span className="text-stone-600 tabular-nums">Page {page + 1}</span>
+                  <button
+                    type="button"
+                    disabled={!hasMore || loading}
+                    onClick={() => setPage(p => p + 1)}
+                    className="px-3 py-1.5 rounded-md border border-app-border text-stone-800 hover:border-stone-900 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                  >
+                    Next
+                  </button>
+                </nav>
+              )}
             </div>
           </>
         )}

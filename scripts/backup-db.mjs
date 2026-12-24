@@ -52,7 +52,7 @@ export async function backupDatabase(client, root, databaseHost) {
     }
     await client.query('COMMIT');
     await fs.writeFile(path.join(temp,'manifest.json'),JSON.stringify({ version:2,timestamp,databaseHost,tables,checksums,
-      artworkKeys:[...artwork].sort(), excludedTables:['google_credentials','mail_batch_oauth_handoffs','request_windows'],
+      artworkKeys:[...artwork].sort(), excludedTables:['google_credentials','mail_batch_oauth_handoffs','request_windows','session','account','verification'],
       excludedAssets:['R2 artwork is stored separately. Compare the bucket inventory before releasing a restore.'],
       summary:{ totalCertificates:tables.certificates,totalTemplates:tables.templates } },null,2), {mode:0o600});
     await fs.rename(temp,directory);

@@ -14,6 +14,8 @@ export function createWorkerDbPool(connectionString: string): { pool: pg.Pool; d
     max: 5,
     idleTimeoutMillis: 30_000,
     connectionTimeoutMillis: 10_000,
+    query_timeout: 30_000,
+    statement_timeout: 30_000,
     ssl: !isLoopback && sslMode !== 'disable' ? { rejectUnauthorized: true } : undefined,
   });
 

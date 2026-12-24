@@ -1,7 +1,6 @@
 'use client';
 
 import React, { useRef, useEffect, useCallback, useState, useLayoutEffect } from 'react';
-import { Image as ImageIcon } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 
 import { useHistoryStore } from '../../store/useHistoryStore';
@@ -986,7 +985,7 @@ export function CanvasEditor() {
         ref={containerRef}
         className="flex-1 flex flex-col items-center justify-center p-6 text-center select-none"
         style={{
-          backgroundColor: '#f1f4f9',
+          backgroundColor: 'var(--soft)',
           backgroundImage: `
             linear-gradient(to right, rgba(100, 116, 139, 0.08) 1px, transparent 1px),
             linear-gradient(to bottom, rgba(100, 116, 139, 0.08) 1px, transparent 1px)
@@ -995,12 +994,12 @@ export function CanvasEditor() {
           backgroundAttachment: 'fixed',
         }}
       >
-        <ImageIcon className="w-10 h-10 text-slate-400 stroke-[1.5] mb-3" />
+        <img src="/art/voxel-diploma.svg" alt="" className="w-24 -rotate-6 mb-6 voxel-sticker" />
         <h3 className="text-base sm:text-lg font-semibold text-slate-700 mb-1">
           Upload a template to get started
         </h3>
         <p className="text-sm text-slate-500 max-w-sm leading-relaxed">
-          Select a certificate template image on the left sidebar to begin placing text fields and verification QR codes.
+          Choose a starter template or upload your artwork, then add names and a verification QR code.
         </p>
       </div>
     );
@@ -1015,7 +1014,7 @@ export function CanvasEditor() {
       }`}
       style={{
         touchAction: 'none',
-        backgroundColor: '#f1f4f9',
+        backgroundColor: 'var(--soft)',
         backgroundImage: `
           linear-gradient(to right, rgba(100, 116, 139, 0.08) 1px, transparent 1px),
           linear-gradient(to bottom, rgba(100, 116, 139, 0.08) 1px, transparent 1px)

@@ -10,16 +10,16 @@ export const metadata: Metadata = {
 
 export default function PrivacyPolicyPage() {
   return (
-    <div className="min-h-screen bg-[#FBFAF5] text-stone-900 selection:bg-stone-200 selection:text-stone-900">
+    <div className="min-h-screen bg-white text-stone-900 selection:bg-primary-100 selection:text-primary-900">
       {/* Top minimal bar */}
-      <header className="border-b border-stone-200/70 bg-[#FBFAF5]/80 backdrop-blur-xs sticky top-0 z-20">
+      <header className="border-b border-app-border bg-white/90 backdrop-blur-xs sticky top-0 z-20">
         <div className="max-w-3xl mx-auto px-6 py-4 flex items-center justify-between">
           <Link
             href="/"
             className="flex items-center gap-2 group"
             title="WeCertify Home"
           >
-            <span className="font-jura text-lg font-bold tracking-tight text-stone-900 group-hover:text-stone-700 transition-colors">
+            <span className="font-sans text-lg font-bold tracking-tight text-stone-900 group-hover:text-stone-700 transition-colors">
               WeCertify
             </span>
           </Link>

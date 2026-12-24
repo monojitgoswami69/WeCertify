@@ -32,7 +32,7 @@ const SESSION_COOKIE = process.env.NODE_ENV === 'production' ? '__Secure-certify
 async function issueSessionCookie(userId) {
   const token = randomBytes(32).toString('hex');
   await sql`INSERT INTO session (user_id, token, expires_at) VALUES (${userId}, ${token}, now() + interval '1 hour')`;
-  const signature = createHmac('sha256', process.env.JWT_SECRET).update(token).digest('base64');
+  const signature = createHmac('sha256', process.env.BETTER_AUTH_SECRET || process.env.JWT_SECRET).update(token).digest('base64');
   return `${SESSION_COOKIE}=${encodeURIComponent(`${token}.${signature}`)}`;
 }
 
@@ -836,7 +836,7 @@ try {
         response.status === 200 && csp.includes("script-src 'self'") && !/script-src[^;]*'unsafe-inline'/.test(csp) &&
         !/<script(?![^>]*\ssrc=)/.test(html), `csp=${csp}`);
       check('signed-out homepage describes WeCertify and links to sign-in and both policies',
-        response.status === 200 && html.includes('WeCertify') && html.includes('Design, issue, and verify certificates') &&
+        response.status === 200 && html.includes('WeCertify') && html.includes('Certificates made simple') &&
         ['/login', '/privacy', '/terms'].every((path) => html.includes(`href="${path}"`)));
     } else if (['/login', '/dashboard', '/editor', '/admin', '/mail-batches/callback'].includes(page)) {
       const nonce = /'nonce-([^']+)'/.exec(csp)?.[1];

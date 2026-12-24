@@ -49,13 +49,13 @@ export function SidebarHeader() {
         {/* WeCertify Branding */}
         <div className="flex items-center gap-1.5 min-w-0 flex-1">
           <Image
-            src="/wecertify-logo.webp"
+            src="/art/voxel-mark.svg"
             alt="WeCertify Logo"
             width={28}
             height={28}
             className="w-7 h-7 object-contain shrink-0"
           />
-          <h1 className="text-[18px] font-jura font-bold text-slate-900 tracking-tight leading-none font-[700]">
+          <h1 className="text-[18px] font-sans font-bold text-slate-900 tracking-tight leading-none font-[700]">
             WeCertify
           </h1>
         </div>

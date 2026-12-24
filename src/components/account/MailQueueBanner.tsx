@@ -62,7 +62,7 @@ export function MailQueueBanner() {
   if (queues === null) return null;
 
   return (
-    <div className="border-b border-stone-200/80 bg-[#F4F1EA] px-4 py-2.5 text-sm text-slate-800 sm:px-6">
+    <div className="border-b border-stone-200/80 bg-app-surface px-4 py-2.5 text-sm text-slate-800 sm:px-6">
       {focus ? (
         <p>
           <span className="font-semibold">{focus.eventName}</span>

@@ -122,6 +122,7 @@ async function runClaimedBatch(params: {
   let globalCooldownUntil = 0;
 
   const stopClaims = new AbortController();
+  let lastLeaseConfirmedAt = Date.now();
   const renewToken = async (): Promise<boolean> => {
     const renewed = await refreshOfflineAccess({ ...endpoints, refreshToken, fetchImpl: fetchFn });
     if (!renewed.ok) {
@@ -156,6 +157,7 @@ async function runClaimedBatch(params: {
         stopClaims.abort();
         return;
       }
+      lastLeaseConfirmedAt = Date.now();
       if (lease.cancelling) {
         batchCancelled = true;
         stopClaims.abort();
@@ -163,7 +165,15 @@ async function runClaimedBatch(params: {
       }
       if (!await ensureFreshToken()) stopClaims.abort();
     } catch (error) {
-      logger.warn('Heartbeat renewal failed', { batchId: batch.id, error: error instanceof Error ? error.name : 'unknown' });
+      const leaseAgeMs = Date.now() - lastLeaseConfirmedAt;
+      logger.warn('Heartbeat renewal failed', {
+        batchId: batch.id,
+        leaseAgeMs,
+        error: error instanceof Error ? error.name : 'unknown',
+      });
+      if (leaseAgeMs >= env.WORKER_LEASE_SECONDS * 1000) {
+        stopClaims.abort();
+      }
     }
   }, env.WORKER_HEARTBEAT_SECONDS * 1000);
 
@@ -209,6 +219,18 @@ async function runClaimedBatch(params: {
         );
 
         if (!claimedItem) {
+          // Confirm lease ownership before sleeping so a lost lease exits immediately.
+          const lease = await renewBatchLease(db, batch.id, leaseToken, env.WORKER_LEASE_SECONDS, peakRssMb);
+          if (!lease.stillOwned) {
+            stopClaims.abort();
+            return;
+          }
+          lastLeaseConfirmedAt = Date.now();
+          if (lease.cancelling) {
+            batchCancelled = true;
+            stopClaims.abort();
+            return;
+          }
           // Check if retries are still scheduled for the near future while token stays valid.
           const nextDelay = await earliestQueuedRetryDelayMs(db, batch.id);
           if (nextDelay === null) return;

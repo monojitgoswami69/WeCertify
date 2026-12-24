@@ -198,7 +198,7 @@ export function EventMailQueue({ eventId, senderEmail, onChange: refreshTable }:
 
   const { attachPdf, attachPng } = issuedMailFormats(preferences);
   const formatList = [attachPdf && 'PDF', attachPng && 'PNG'].filter(Boolean).join(', ');
-  return <section aria-label="Certificate email delivery" className="space-y-3 border-b border-stone-200 pb-4">
+  return <section aria-label="Certificate email delivery" className="space-y-3 border-b border-app-border pb-4">
     <button type="button" aria-expanded={open} disabled={running || loading} onClick={() => { if (open) setOpen(false); else void openQueue(); }}
       className="inline-flex items-center gap-2 text-sm font-semibold text-slate-900 underline underline-offset-4 disabled:opacity-50">
       <Mail className="h-4 w-4" /> {readyCount > 0 && !open ? `Resume email delivery (${readyCount})` : 'Email delivery'}

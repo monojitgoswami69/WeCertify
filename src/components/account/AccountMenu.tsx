@@ -146,7 +146,7 @@ export function AccountMenu({ compact = false }: { compact?: boolean }) {
             onKeyDown={event => { if (event.key === 'Escape' && !saving) setEditing(false); }}
             aria-modal="true"
             aria-labelledby="profile-title"
-            className="w-full max-w-md bg-[#FBFAF5] border border-stone-300 p-6"
+            className="w-full max-w-md bg-white border border-app-border rounded-2xl p-6"
             onClick={(event) => event.stopPropagation()}
           >
             <h2 id="profile-title" className="section-title text-stone-900">

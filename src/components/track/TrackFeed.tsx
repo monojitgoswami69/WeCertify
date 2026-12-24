@@ -74,15 +74,15 @@ export function TrackFeed({ batchId }: { batchId: string }) {
     : 0;
 
   return (
-    <main className="mx-auto max-w-xl px-6 py-16 text-slate-900">
-      <p className="text-xs uppercase tracking-[0.16em] text-stone-500">Background delivery</p>
-      <h1 className="mt-3 text-3xl font-semibold tracking-tight">Live batch progress</h1>
-      <p className="mt-6 border-b border-stone-200/60 pb-4 text-sm text-stone-600">
+    <main className="mx-auto max-w-xl px-6 py-16 text-stone-900">
+      <img src="/art/voxel-envelope.svg" alt="" className="w-12 h-12 voxel-sticker mb-4" />
+      <h1 className="page-title">Email delivery progress</h1>
+      <p className="mt-4 border-b border-app-border pb-4 text-sm text-stone-500">
         {snapshot && ['completed', 'failed', 'cancelled'].includes(snapshot.status)
-          ? 'This batch has finished.'
+          ? 'This batch is finished.'
           : connected
-            ? 'Connected to the worker.'
-            : 'Waiting for the worker.'}
+            ? 'Updating live.'
+            : 'Connecting…'}
       </p>
       {problem && <p className="mt-4 text-sm text-red-700">{problem}</p>}
       {snapshot && (

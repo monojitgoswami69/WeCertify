@@ -237,7 +237,7 @@ export function EventRecipients({ eventId, eventName, designLocked, onChange }: 
   );
 
   return (
-    <section aria-label="Add recipients" className="space-y-3 border-b border-stone-200 pb-4">
+    <section aria-label="Add recipients" className="space-y-3 border-b border-app-border pb-4">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         {designLocked ? <>
           {modeButton('individual', 'Add one recipient', <UserPlus className="h-4 w-4" />)}
