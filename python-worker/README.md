@@ -18,7 +18,7 @@ The default suite includes two independent issuers. A comma-separated list selec
 
 ## What runs
 
-- Two batch threads share one Python process limited to one CPU. Initial image decoding and overlay composition take turns to bound startup memory. Once loaded, each batch has an independent drawing image and renders one recipient at a time while up to four uploads overlap. The shared PostgreSQL sender limit applies in the lab too. The test requires overlapping batch timestamps and overlapping render calls for two issuers. It does not imply two CPU cores.
+- One batch runs globally at a time, oldest due first without preemption. One canvas draws serially and up to four uploads overlap. The shared PostgreSQL sender limit applies in the lab too. Two-issuer scenarios exercise queued scheduling.
 - The queue uses Postgres transactions, claim locking, expiring leases, heartbeats, per-sender rate reservations, dispatch attempt IDs and acknowledgement tracking. Recovery returns an interrupted render to the queue, pauses outstanding work for reauthorization and leaves interrupted submissions unconfirmed.
 - The worker decrypts synthetic refresh grants, requests short-lived mock access tokens, merges roster values, renders PNG and PDF, streams MIME into an anonymous temporary file, then uploads it locally. The mock checks the issuer, destination, personalized subject, attachment sizes, page dimensions, presence of name ink and recipient-specific QR in the PNG and rasterized PDF. Its CPU and memory are outside the worker cgroup. Notices and completion reports go only to the local sink.
 - The worker serves health, authenticated mail sizing and signed WebSocket progress on its internal interface. A busy sizing request returns 503. Integration tests cover the endpoints, handoff binding, stale target rejection, lease recovery, cancellation, external endpoint refusal and restoration after changing a long name to a short one.
@@ -32,9 +32,9 @@ All fixtures are 4000 × 4000 pixels. Flat uses a small compressed, solid backgr
 
 ## Limits
 
-These measurements use synthetic inputs and an isolated HTTP receiver. They exclude live Google authorization, R2 downloads, Gmail quotas and Mailtrap. Pillow uses DejaVu for generic faces and implements its own text and QR drawing. Check representative issued designs before turning on live mail. The recorded comparison predates the production integration, four-slot uploads and sender pacing. The default render mode is now patch. Select --mode full to reproduce full redraws.
+These measurements use synthetic inputs and an isolated HTTP receiver. They exclude live Google authorization, R2 downloads, Gmail quotas and Mailtrap. Pillow uses DejaVu for generic faces and implements its own text and QR drawing. Check representative issued designs before turning on live mail. The recorded measurements predate serial scheduling, production integration, four-slot uploads and sender pacing. The default render mode is now patch. Select --mode full to reproduce full redraws.
 
-## Results on the local Linux ARM64 Docker engine
+## Historical results on the local Linux ARM64 Docker engine
 
 The [measurements](measurements.csv) cover the default suite and three additional scenarios. Inline stores each heavy PNG as base64 in the event JSON. Each pair uses two issuers. Peaks below are the maximum cgroup readings across the indicated rounds. Comparisons measure the same architecture with different restoration policies. Elapsed times include a separate receiver doing validation and are unsuitable for predicting throughput. Some independent experiments ran at the same time in separate Compose projects.
 
@@ -50,7 +50,7 @@ The [measurements](measurements.csv) cover the default suite and three additiona
 
 Two more runs injected a 429 and an acknowledgement loss. Across 384 synthetic recipients, the mock validated 385 PNG/PDF pairs. One deliberate rejection led to a single retry. The mock accepted 384 unique messages, including one where the response was deliberately lost. The worker recorded 383 confirmed and one unknown. There were zero duplicate acceptances, validation errors or OOM kills. All six integration tests passed.
 
-An earlier experiment allowed both decoders to allocate at once. With an overlay, patch mode peaked at 407.6 MiB. Final runs serialize initial decoding, avoid redundant RGB copies, and limit the amount of saved patch data. The table reports the revised implementation only. The tests establish feasibility for these fixtures, not a guaranteed bound on all designs. Use a single active batch for designs with unmeasured memory demands until production admission control and fidelity tests are in place.
+An earlier experiment allowed both decoders to allocate at once. With an overlay, patch mode peaked at 407.6 MiB. Final runs serialize initial decoding, avoid redundant RGB copies, and limit the amount of saved patch data. The table reports the revised implementation only. The tests establish feasibility for these fixtures, not a guaranteed bound on all designs. Current scheduling admits one active batch globally.
 
 Additional scenarios beyond the default suite can be run individually.
 

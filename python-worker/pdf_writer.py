@@ -1,6 +1,8 @@
 import io
 import zlib
 
+JPEG_THRESHOLD = 6 * 1024 * 1024
+
 
 def _document(width, height, page_width, page_height, image, jpeg=False, alpha=None):
     page = f'q {page_width:.4f} 0 0 {page_height:.4f} 0 0 cm /Im0 Do Q\n'.encode()
@@ -60,7 +62,7 @@ def certificate_pdf(image, png, natural_width, natural_height):
     width, height = image.size
     scale = min(1, 10800 / max(natural_width, natural_height))
     pw, ph = natural_width * scale * 4 / 3, natural_height * scale * 4 / 3
-    if len(png) > 6 * 1024 * 1024:
+    if len(png) > JPEG_THRESHOLD:
         from PIL import Image
         if image.mode == 'RGBA':
             flat = Image.new('RGB', image.size, 'white')

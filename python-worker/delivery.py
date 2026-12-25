@@ -207,7 +207,7 @@ def stage_message(*, sender_name, sender_email, recipient_email, subject, text, 
     body.set_content(text)
     if html:
         body.add_alternative(html, subtype="html")
-    file = tempfile.TemporaryFile(mode="w+b")
+    file = tempfile.TemporaryFile(mode="w+b", buffering=512 * 1024)
     try:
         _headers(file, root)
         delimiter = ("--" + boundary + "\r\n").encode()
@@ -253,8 +253,8 @@ def stage_message(*, sender_name, sender_email, recipient_email, subject, text, 
 def _write_base64(file, chunk):
     # Each full chunk is a multiple of 57 bytes, yielding 76-character MIME lines.
     encoded = base64.b64encode(chunk)
-    for offset in range(0, len(encoded), 76):
-        file.write(encoded[offset:offset + 76] + b"\r\n")
+    lines = (encoded[i:i + 76] for i in range(0, len(encoded), 76))
+    file.write(b"\r\n".join(lines) + b"\r\n")
 
 
 def send_message(message, access_token, *, gmail_base_url):

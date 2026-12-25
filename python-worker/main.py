@@ -112,7 +112,6 @@ class Engine:
     def __init__(self, mode):
         self.mode = mode
         self.lock = threading.Lock()
-        self.decode_lock = threading.Lock()
         self.rendering = self.max_renders = self.active = self.max_active = 0
         self.probing = False
         self.completed = 0
@@ -150,13 +149,13 @@ class Engine:
                     return 'auth', 'Authorize Gmail again.', 0
                 elif exc.temporary or exc.project_quota:
                     number = item['attempt_count'] + 1
-                    delay = exc.retry_after or min(300, 3 * 2**min(number, 7))
-                    pause = exc.project_quota or delay > 45 or number >= item['max_attempts']
+                    delay = exc.retry_after or (86400 if exc.project_quota else min(300, 3 * 2**min(number, 7)))
+                    pause = number >= item['max_attempts']
                     q.retry_item(*key, attempt, delay, 'gmail_rate_limited', preserve_attempt=pause)
-                    if exc.project_quota:
-                        return 'quota', 'Gmail project quota reached. Check quota before resuming.', exc.retry_after
                     if pause:
-                        return 'quota', 'Gmail throttled this sender. Reauthorize after cooldown.', delay
+                        return 'quota', 'Gmail retry limit reached. Check quota before resuming.', delay
+                    if exc.project_quota or delay > 45:
+                        return 'defer', 'Waiting for Gmail quota or rate limit to reset.', delay
                     return 'defer', 'Temporary Gmail throttle.', delay
                 else:
                     q.finish_item(*key, attempt, 'failed', 'rejected', 'Gmail rejected the message.')
@@ -225,6 +224,9 @@ class Engine:
                         if slot['retry_after'] is None:
                             pauses.append(('auth', 'Issuance disabled.', 0))
                             break
+                        if slot['retry_after'] > 45:
+                            pauses.append(('defer', 'Waiting for the sender rate limit to reset.', slot['retry_after']))
+                            break
                         stop.wait(min(2, slot['retry_after']))
                     if interrupted():
                         break
@@ -283,15 +285,14 @@ class Engine:
                 return q.pause_auth(*lease, 'Invalid grant. Authorize again.')
             session.token()
             try:
-                # Only setup is exclusive. Both renderers work concurrently after decode.
                 if not batch['design'].get('verificationOrigin'):
                     batch['design']['verificationOrigin'] = batch.get('verification_origin') or APP_ORIGIN
-                with self.decode_lock:
-                    renderer = Renderer(batch['design'], fetch, self.mode)
+                renderer = Renderer(batch['design'], fetch, self.mode)
             except (KeyError, ValueError, OSError, RuntimeError, TypeError, AttributeError):
                 return q.fail_batch(*lease, 'Unsupported or unreadable locked artwork.')
             try:
-                self.process(batch, renderer, session, lost)
+                with q.batch_connection():
+                    self.process(batch, renderer, session, lost)
             finally:
                 renderer.close()
         except DeliveryError as exc:
@@ -320,7 +321,7 @@ async def run(args):
     await server.setup()
     if PORT:
         await web.TCPSite(server, '0.0.0.0', PORT).start()
-    print(json.dumps(dict(worker=MODE, concurrency=2, upload_slots=UPLOAD_SLOTS, port=PORT)))
+    print(json.dumps(dict(worker=MODE, concurrency=1, upload_slots=UPLOAD_SLOTS, port=PORT)))
     try:
         if MODE != 'paused':
             await dispatch(args, engine, loop)
@@ -335,33 +336,33 @@ async def dispatch(args, engine, loop):
         print(json.dumps(await asyncio.to_thread(request, '/seed',
                          dict(kinds=args.run.split(','), count=args.count, fault=args.fault))))
     start = time.monotonic()
-    tasks = set()
+    task = None
     next_maintenance = 0
-    with ThreadPoolExecutor(max_workers=2) as pool:
+    with ThreadPoolExecutor(max_workers=1) as pool:
         while True:
             try:
-                for task in tuple(tasks):
-                    if task.done():
-                        tasks.remove(task)
-                        task.result()
-                engine.active = len(tasks)
+                if task is not None and task.done():
+                    finished, task = task, None
+                    engine.active = 0
+                    finished.result()
                 if stop.is_set():
                     break
                 if time.monotonic() >= next_maintenance:
                     await asyncio.to_thread(maintain)
                     next_maintenance = time.monotonic() + 30
-                while not engine.probing and len(tasks) < 2:
-                    engine.active = len(tasks) + 1
-                    batch = await asyncio.to_thread(q.claim_batch, worker_id, LEASE)
-                    if not batch:
-                        break
-                    tasks.add(loop.run_in_executor(pool, engine.run_batch, batch))
-                    engine.max_active = max(engine.max_active, len(tasks))
-                engine.active = len(tasks)
+                if not engine.probing and task is None:
+                    engine.active = 1
+                    try:
+                        batch = await asyncio.to_thread(q.claim_batch, worker_id, LEASE)
+                        if batch:
+                            task = loop.run_in_executor(pool, engine.run_batch, batch)
+                            engine.max_active = 1
+                    finally:
+                        engine.active = int(task is not None)
                 for _ in range(8):
                     if not await asyncio.to_thread(notice):
                         break
-                if not tasks and args.run and not pending():
+                if task is None and args.run and not pending():
                     break
                 await asyncio.sleep(.2 if args.run else POLL_SECONDS)
             except Exception as exc:
@@ -380,8 +381,9 @@ async def dispatch(args, engine, loop):
         assert not result['pending_notices'] and not result['grants']
         assert all(r[1] == 'completed' and r[2] == r[3] for r in result['rows'])
         assert sum(r[4] for r in result['rows'] if r[2] == 'unknown') == int(args.fault == 'drop')
-        if ',' in args.run:
-            assert result['overlap'] and engine.max_renders == 2
+        assert engine.max_active == 1 and engine.max_renders == 1
+        if ',' in args.run and args.fault != 'retry':
+            assert not result['overlap']
 
 
 def pending():

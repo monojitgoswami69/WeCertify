@@ -2,16 +2,18 @@ import base64
 import hashlib
 import io
 import math
+import struct
+import zlib
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 
-from PIL import Image, ImageColor, ImageDraw, ImageFont, ImageOps
+from PIL import Image, ImageColor, ImageDraw, ImageFont, ImageOps, PngImagePlugin
 import qrcode
 
 try:
-    from .pdf_writer import certificate_pdf
+    from .pdf_writer import JPEG_THRESHOLD, certificate_pdf
 except ImportError:
-    from pdf_writer import certificate_pdf
+    from pdf_writer import JPEG_THRESHOLD, certificate_pdf
 
 
 GENERIC = {
@@ -280,6 +282,8 @@ class Renderer:
         self.design = design
         self.layout = design['layoutConfig']
         self.closed = False
+        self._png_prefix = None
+        self._png_limit = None
         self.base = self.canvas = None
         self.logos = {}
         self.fonts = []
@@ -465,18 +469,77 @@ class Renderer:
                 self._text(box, font, str(value or ''))
         if not (attach_png or attach_pdf):
             return {}
+        if self._png_limit:
+            png = self._cached_png()
+            if png is not None:
+                files = {'png': png} if attach_png else {}
+                if attach_pdf:
+                    files['pdf'] = certificate_pdf(self.canvas, png, *self.natural)
+                if sum(map(len, files.values())) <= 24 * 1024**2:
+                    return files
+                del files, png
+            self._png_limit = 0
+            self._png_prefix = None
+
         with io.BytesIO() as buf:
             self.canvas.save(buf, 'PNG')
             png = buf.getvalue()
         result = {'png': png} if attach_png else {}
         if attach_pdf:
             result['pdf'] = certificate_pdf(self.canvas, png, *self.natural)
+        if self._png_limit is None:
+            self._png_limit = 0
+            self._first_row = min((y for _, y, _, _ in self.regions), default=self.canvas.height)
+            if (attach_png and self.canvas.mode == 'RGB' and self._first_row >= self.canvas.height / 4
+                    and JPEG_THRESHOLD < len(png) <= 12 * 1024**2):
+                self._png_limit = len(png) + 256 * 1024
         return result
+
+    def _cached_png(self):
+        # Copy the deflater above every drawing region so its dictionary and checksum
+        # never include recipient pixels. Encode the remaining rows afresh.
+        width, height = self.size
+        top = self._first_row
+        with io.BytesIO() as buf:
+            if self._png_prefix is None:
+                buf.write(b'\x89PNG\r\n\x1a\n')
+                PngImagePlugin.putchunk(buf, b'IHDR', struct.pack('>IIBBBBB', width, height, 8, 2, 0, 0, 0))
+                encoder = zlib.compressobj(1)
+                if not self._write_rows(buf, encoder, 0, top):
+                    return None
+                self._png_prefix = buf.getvalue(), encoder
+            else:
+                prefix, encoder = self._png_prefix
+                buf.write(prefix)
+            encoder = encoder.copy()
+            if not self._write_rows(buf, encoder, top, height):
+                return None
+            PngImagePlugin.putchunk(buf, b'IDAT', encoder.flush())
+            PngImagePlugin.putchunk(buf, b'IEND')
+            if JPEG_THRESHOLD < buf.tell() <= self._png_limit:
+                return buf.getvalue()
+            return None
+
+    def _write_rows(self, buf, encoder, first, end):
+        width = self.canvas.width
+        stride = width * 3
+        for y in range(first, end, 64):
+            with self.canvas.crop((0, y, width, min(y + 64, end))) as strip:
+                pixels = memoryview(strip.tobytes())
+            # Filter byte zero selects raw RGB for each scanline.
+            rows = b'\0' + b'\0'.join(pixels[i:i + stride] for i in range(0, len(pixels), stride))
+            data = encoder.compress(rows)
+            if data:
+                PngImagePlugin.putchunk(buf, b'IDAT', data)
+            if buf.tell() > self._png_limit:
+                return False
+        return True
 
     def close(self):
         if self.closed:
             return
         self.closed = True
+        self._png_prefix = None
         self.canvas.close()
         if self.base is not None:
             self.base.close()

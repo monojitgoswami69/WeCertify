@@ -1,6 +1,8 @@
 """Postgres queue operations for the background worker."""
 from uuid import uuid4
 import resource
+from contextlib import contextmanager
+from threading import local
 
 import psycopg
 from psycopg.rows import dict_row
@@ -13,9 +15,30 @@ class QueueAuthorizationError(PermissionError):
 class Queue:
     def __init__(self, dsn):
         self.dsn = dsn
+        self._session = local()
 
+    def _open(self):
+        return psycopg.connect(self.dsn, row_factory=dict_row, prepare_threshold=None, autocommit=True)
+
+    @contextmanager
+    def batch_connection(self):
+        # Only the coordinator reuses a session. Uploads and heartbeats run on other threads.
+        with self._open() as db:
+            self._session.db = db
+            try:
+                yield
+            finally:
+                del self._session.db
+
+    @contextmanager
     def _connect(self):
-        return psycopg.connect(self.dsn, row_factory=dict_row, prepare_threshold=None)
+        db = getattr(self._session, 'db', None)
+        if db is None:
+            with self._open() as db, db.transaction():
+                yield db
+        else:
+            with db.transaction():
+                yield db
 
     def recover(self):
         with self._connect() as db:
@@ -75,7 +98,7 @@ class Queue:
                 SELECT count(*) AS count FROM mail_batches WHERE status IN ('running', 'cancelling')
                   AND lease_expires_at > now()
             """).fetchone()["count"]
-            if active >= 2:
+            if active:
                 return None
             batch = db.execute("""
                 SELECT * FROM mail_batches b WHERE status = 'queued' AND next_attempt_at <= now()
@@ -236,14 +259,19 @@ class Queue:
                   SELECT *, ARRAY(SELECT stamp FROM unnest(mail_attempts) AS stamp
                     WHERE stamp > ts - interval '60 seconds' ORDER BY stamp) AS attempts FROM timed
                 ), windows AS (
-                  SELECT *, ARRAY(SELECT stamp FROM unnest(attempts) AS stamp
+                  SELECT *, (60.0 / least(mails_per_minute, 55)) * interval '1 second' AS spacing,
+                    ARRAY(SELECT stamp FROM unnest(attempts) AS stamp
                     WHERE stamp > ts - interval '1 second' ORDER BY stamp) AS burst FROM recent
                 ), decision AS MATERIALIZED (
                   SELECT *, greatest(
                     extract(epoch FROM attempts[cardinality(attempts) - least(mails_per_minute, 55) + 1] + interval '60 seconds' - ts),
                     extract(epoch FROM burst[cardinality(burst) - mails_per_second + 1] + interval '1 second' - ts),
-                    extract(epoch FROM attempts[cardinality(attempts)] +
-                      (60.0 / least(mails_per_minute, 55)) * interval '1 second' - ts),
+                    -- Absorb small scheduling delays without accumulating burst credit.
+                    extract(epoch FROM attempts[cardinality(attempts)] + spacing - ts -
+                      CASE WHEN mails_per_minute >= 55 THEN least(interval '90 milliseconds',
+                        greatest(interval '0 seconds', attempts[cardinality(attempts)] -
+                          attempts[1] - (cardinality(attempts) - 1) * spacing))
+                      ELSE interval '0 seconds' END),
                     0) AS wait FROM windows
                 ), reservation AS (
                   UPDATE platform_access p SET mail_attempts = array_append(d.attempts, d.ts)

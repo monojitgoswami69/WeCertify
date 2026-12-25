@@ -72,9 +72,10 @@ class Uploads(TestCase):
             self.assertCountEqual([call.args[4] for call in self.queue.finish_item.call_args_list],
                                   ['accepted', 'accepted', 'unknown'])
 
-        self.queue.pause_rate_limit.side_effect = paused
+        self.queue.defer.side_effect = paused
         self.run_items(4, upload)
-        self.queue.pause_rate_limit.assert_called_once()
+        self.queue.defer.assert_called_once()
+        self.assertEqual(self.queue.defer.call_args.args[-1], 90)
         self.queue.settle.assert_not_called()
 
     def test_shutdown_while_waiting_for_quota_closes_file(self):
@@ -83,3 +84,30 @@ class Uploads(TestCase):
         self.run_items(1, Mock())
         self.queue.start_send.assert_not_called()
         self.queue.settle.assert_not_called()
+
+    def test_daily_limit_defers_with_default_or_retry_after(self):
+        for retry_after, expected in ((None, 86400), (120, 120)):
+            with self.subTest(retry_after=retry_after):
+                self.queue.reset_mock()
+                self.run_items(1, Mock(side_effect=DeliveryError(
+                    'daily quota', temporary=True, project_quota=True, retry_after=retry_after)))
+                self.queue.defer.assert_called_once()
+                self.assertEqual(self.queue.defer.call_args.args[-1], expected)
+                self.queue.pause_rate_limit.assert_not_called()
+                self.queue.settle.assert_not_called()
+
+    def test_temporary_errors_pause_after_max_attempts(self):
+        self.queue.claim_item.side_effect = [dict(id=0, attempt_count=2, max_attempts=3, certificate=dict(
+            recipient_email='test@example.test', render_fields={}, status='issued', mail_status='pending')), None]
+        with patch.object(main, 'send_message', side_effect=DeliveryError('rate', temporary=True)):
+            self.engine.process(self.batch, Mock(), Mock(), self.done)
+        self.queue.pause_rate_limit.assert_called_once()
+        self.queue.defer.assert_not_called()
+        self.assertTrue(all(f.closed for f in self.files))
+
+    def test_long_local_slot_wait_defers_without_submission(self):
+        self.queue.reserve_slot.return_value = {'allowed': False, 'retry_after': 46}
+        self.run_items(1, Mock())
+        self.queue.start_send.assert_not_called()
+        self.queue.defer.assert_called_once()
+        self.assertEqual(self.queue.defer.call_args.args[-1], 46)

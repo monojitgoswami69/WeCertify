@@ -22,6 +22,30 @@ def prepare():
 
 
 class Integrity(unittest.TestCase):
+    def test_cached_png_matches_fresh_canvas_and_falls_back_on_size(self):
+        import io
+        import random
+        from PIL import Image, ImageChops
+
+        with Image.new('RGB', (2400, 1500), 'white') as art, io.BytesIO() as buf:
+            art.paste(Image.frombytes('RGB', (2400, 900), random.Random(2).randbytes(2400 * 900 * 3)))
+            art.save(buf, 'PNG')
+            source = buf.getvalue()
+        design = dict(imageData='https://art.example.test/background.png', layoutConfig=dict(
+            boxes=[dict(field='Name', x=0, y=901, w=2000, h=240, fontSize=100)],
+            qrZones=[dict(x=2000, y=1100, size=380)]))
+        renderer = Renderer(design, lambda _: source, 'patch')
+        self.addCleanup(renderer.close)
+        for i, name in enumerate(['First', 'Second', 'Third', 'Fallback']):
+            if i == 3:
+                renderer._png_limit = 1
+            files = renderer.render(str(uuid.uuid4()), {'Name': name}, True, True)
+            with Image.open(io.BytesIO(files['png'])) as decoded:
+                self.assertIsNone(ImageChops.difference(decoded, renderer.canvas).getbbox())
+            self.assertEqual(renderer._png_prefix is not None, i in (1, 2))
+            self.assertIn(b'/DCTDecode', files['pdf'])
+        self.assertEqual(renderer._png_limit, 0)
+
     def test_only_bundled_svg_emblems_are_accepted(self):
         from pathlib import Path
         from unittest.mock import patch

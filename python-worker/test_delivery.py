@@ -55,6 +55,13 @@ LIVE = {"WORKER_MODE": "live", "ENABLE_LIVE_MAIL": "true"}
 
 
 class DeliveryTests(unittest.TestCase):
+    def test_chunked_mime_lines(self):
+        payload = bytes(range(256)) * 457 + b'x'
+        output = io.BytesIO()
+        for i in range(0, len(payload), d.CHUNK_SIZE):
+            d._write_base64(output, payload[i:i + d.CHUNK_SIZE])
+        self.assertEqual(output.getvalue(), base64.encodebytes(payload).replace(b'\n', b'\r\n'))
+
     def test_explicit_gate_and_lab_isolation(self):
         for env in ({}, {"WORKER_MODE": "live"}, {"ENABLE_LIVE_MAIL": "true"},
                     {"WORKER_MODE": "live", "ENABLE_LIVE_MAIL": "TRUE"}):

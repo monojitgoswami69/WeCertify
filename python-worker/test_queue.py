@@ -9,6 +9,25 @@ from queue_store import Queue, QueueAuthorizationError
 
 
 class QueueIntegrity(unittest.TestCase):
+    def test_batch_session_is_thread_local_and_transactions_end_between_calls(self):
+        def connection():
+            with self.queue._connect() as db:
+                db.execute('SELECT 1')
+                return db
+
+        with self.queue.batch_connection():
+            session = connection()
+            self.assertEqual(session.info.transaction_status, psycopg.pq.TransactionStatus.IDLE)
+            with self.assertRaises(psycopg.errors.DivisionByZero), self.queue._connect() as db:
+                db.execute('SELECT 1/0')
+            self.assertIs(connection(), session)
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                other = pool.submit(connection).result()
+                self.assertIsNot(other, session)
+                self.assertTrue(other.closed)
+        self.assertTrue(session.closed)
+        self.assertTrue(connection().closed)
+
     def setUp(self):
         self.queue = Queue(DB)
         request('/seed', dict(kinds=['flat'], count=2, fault=None))
@@ -83,6 +102,17 @@ class QueueIntegrity(unittest.TestCase):
                 self.assertGreater(slot['retry_after'], 0)
                 self.assertLessEqual(slot['retry_after'], 60 / 55)
 
+    def test_late_sender_can_recover_only_one_small_spacing_adjustment(self):
+        self.set_quota(55, 20, "ARRAY[now() - interval '6 seconds', now()]")
+        slot = self.queue.reserve_slot(self.batch['sender_email'])
+        self.assertFalse(slot['allowed'])
+        self.assertGreater(slot['retry_after'], 0.8)
+        self.assertLessEqual(slot['retry_after'], 60 / 55 - 0.09)
+        self.set_quota(30, 20, "ARRAY[now() - interval '6 seconds', now()]")
+        slot = self.queue.reserve_slot(self.batch['sender_email'])
+        self.assertFalse(slot['allowed'])
+        self.assertGreater(slot['retry_after'], 1.91)
+
     def test_sender_minute_limit_and_lower_policy(self):
         self.set_quota(200, 20, "ARRAY(SELECT now() - n * interval '1 second' FROM generate_series(1,55) n)")
         slot = self.queue.reserve_slot(self.batch['sender_email'])
@@ -95,22 +125,25 @@ class QueueIntegrity(unittest.TestCase):
         self.assertGreater(slot['retry_after'], 24)
         self.assertLessEqual(slot['retry_after'], 25)
 
-    def test_two_batches_for_one_issuer(self):
+    def test_deferred_batch_does_not_preempt_running_batch(self):
         request('/seed', dict(kinds=['flat', 'flat'], count=1, fault=None))
-        # The fixture owner is available only on the isolated Compose network.
+        first = self.queue.claim_batch('one', 60)
+        self.assertIsNotNone(first)
+        lease = first['id'], first['lease_token']
+        self.assertIsNone(self.queue.claim_batch('two', 60))
+        self.assertTrue(self.queue.defer(*lease, 'Temporary outage.', 90))
+        second = self.queue.claim_batch('two', 60)
+        self.assertIsNotNone(second)
+        self.assertNotEqual(first['id'], second['id'])
         with psycopg.connect('postgresql://postgres@db/wecertify_worker_test', prepare_threshold=None) as db:
-            first, second = db.execute('SELECT id, user_id, event_id, sender_email FROM mail_batches '
-                                       'ORDER BY created_at, id').fetchall()
-            other = db.execute('SELECT id, user_id, event_id FROM mail_batches WHERE id<>%s',
-                               (first[0],)).fetchone()
-            db.execute('UPDATE events SET user_id=%s WHERE id=%s', (first[1], other[2]))
-            db.execute('UPDATE certificates SET user_id=%s WHERE event_id=%s', (first[1], other[2]))
-            db.execute('UPDATE mail_batch_items SET user_id=%s WHERE batch_id=%s', (first[1], other[0]))
-            db.execute('UPDATE mail_batch_oauth_handoffs SET user_id=%s WHERE batch_id=%s', (first[1], other[0]))
-            db.execute('UPDATE mail_batches SET user_id=%s, sender_email=%s WHERE id=%s',
-                       (first[1], first[3], other[0]))
-        a = self.queue.claim_batch('one', 60)
-        b = self.queue.claim_batch('two', 60)
-        self.assertEqual(a['user_id'], b['user_id'])
-        self.assertNotEqual(a['id'], b['id'])
+            db.execute('UPDATE mail_batches SET next_attempt_at=now() WHERE id=%s', (first['id'],))
         self.assertIsNone(self.queue.claim_batch('three', 60))
+        second_lease = second['id'], second['lease_token']
+        item = self.queue.claim_item(*second_lease, 60)
+        attempt = self.queue.start_send(*second_lease, item['id'], item['certificate']['recipient_email'])
+        self.assertTrue(attempt)
+        self.assertTrue(self.queue.finish_item(*second_lease, item['id'], attempt, 'accepted', gmail_id='test'))
+        self.assertTrue(self.queue.settle(*second_lease))
+        resumed = self.queue.claim_batch('three', 60)
+        self.assertEqual(resumed['id'], first['id'])
+        self.assertFalse(self.queue.heartbeat(*lease, 60))
