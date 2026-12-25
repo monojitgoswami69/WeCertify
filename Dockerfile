@@ -1,32 +1,25 @@
-FROM node:24-bookworm-slim AS build
-
+FROM python:3.11-slim-trixie AS base
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 MALLOC_ARENA_MAX=2 WORKER_MODE=paused ENABLE_LIVE_MAIL=false
 WORKDIR /app
+RUN apt-get update && apt-get install -y --no-install-recommends fonts-dejavu-core fonts-dejavu-extra ca-certificates && rm -rf /var/lib/apt/lists/*
+COPY python-worker/requirements.txt .
+RUN pip install --no-cache-dir --only-binary=:all: -r requirements.txt
 
-COPY worker/package.json worker/package-lock.json worker/
-RUN npm ci --include=dev --prefix worker
+COPY python-worker/emblems ./emblems
 
-COPY src ./src
-COPY worker/tsconfig.json worker/
-COPY worker/src ./worker/src
-RUN npm run build --prefix worker
+FROM base AS probe-tools
+RUN apt-get update && apt-get install -y --no-install-recommends postgresql-17 libnss-wrapper && rm -rf /var/lib/apt/lists/* /var/lib/postgresql/17/main
+ENV PATH=/usr/lib/postgresql/17/bin:$PATH
 
-FROM node:24-bookworm-slim
+FROM probe-tools AS probe
+COPY drizzle/*.sql /schema/
+COPY drizzle/meta/_journal.json /schema/meta/
+COPY worker/sql/create-worker-role.sql /worker-role.sql
+COPY python-worker/*.py ./
+USER 65534
+CMD ["python","main.py","--count","50"]
 
-RUN apt-get update \
-  && apt-get install -y --no-install-recommends fontconfig fonts-liberation ca-certificates \
-  && rm -rf /var/lib/apt/lists/*
-
-WORKDIR /app
-
-COPY worker/package.json worker/package-lock.json worker/
-RUN npm ci --omit=dev --prefix worker && npm cache clean --force
-
-COPY --from=build /app/worker/dist ./worker/dist
-
-WORKDIR /app/worker
-ENV NODE_ENV=production
-USER node
-
-# The private listener stays off until WORKER_PORT is set. 8081 matches worker/.env.example.
-EXPOSE 8081
-CMD ["node", "dist/worker/src/index.js"]
+FROM base AS production
+COPY python-worker/main.py python-worker/settings.py python-worker/queue_store.py python-worker/delivery.py python-worker/renderer.py python-worker/artwork.py python-worker/pdf_writer.py python-worker/service.py ./
+USER 65534
+CMD ["python","main.py"]

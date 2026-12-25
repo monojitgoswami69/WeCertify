@@ -1,1 +1,1 @@
-worker: node worker/dist/worker/src/index.js
+web: python python-worker/main.py

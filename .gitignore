@@ -23,6 +23,7 @@ lerna-debug.log*
 
 # env files (secrets — never commit the real .env; commit only .env.example)
 .env
+.env.neon-worker
 .env*.local
 
 # vercel

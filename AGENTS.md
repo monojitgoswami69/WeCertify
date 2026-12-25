@@ -20,9 +20,9 @@ After every change that alters behavior, architecture, environment, data, or the
 - The remote is `origin`: `git@github.com:monojitgoswami69/WeCertify.git`. Push with `git push origin main`.
 - Local commits are fine. Use conventional messages (`fix:`, `feat(scope):`, `refactor:`).
 - Never add `Co-authored-by: Cursor` or any Cursor co-author trailer to a commit. If a tool inserts one, remove it before pushing.
-- Before a push, run `npm run lint`, `npm test`, `npm run build`, and `npm --prefix worker run lint`. Run `npm run test:e2e:local` for API changes, `npm run test:restore` for data changes and `npm run test:e2e:browser` for Studio changes. These start disposable fixtures. The standalone smoke script requires `--disposable-target`. For worker queue behavior run `npm --prefix worker run test:integration` with the disposable database in `worker/README.md`.
+- Before a push, run `npm run lint`, `npm test`, `npm run build`, and `docker build --target production -t wecertify-worker .`. Run `npm run test:e2e:local` for API changes, `npm run test:restore` for data changes and `npm run test:e2e:browser` for Studio changes. These start disposable fixtures. The standalone smoke script requires `--disposable-target`. For worker queue behavior run `./python-worker/run-lab.sh --run heavy,heavy --count 5` with the disposable database in `worker/README.md`.
 - Do not print or commit secrets. `.env`, `worker/.env`, and `certificate-templates/test-recipients.csv` are local only. `test-recipients.csv` contains real email addresses.
-- Server env for the app is validated in `src/lib/env.ts`. Do not read `process.env` ad hoc in app server code. The worker validates its own env in `worker/src/env.ts`.
+- Server env for the app is validated in `src/lib/env.ts`. Do not read `process.env` ad hoc in app server code. The worker validates its own env in `python-worker/settings.py`.
 - This repo began as one snapshot of the background-mail line. Older production history lives in `certify-v2`, not here. Do not treat that history as this git log.
 
 ## Dependencies and code health
@@ -58,7 +58,7 @@ Read `node_modules/next/dist/docs/` before using a Next API. This tree is Next.j
 
 WeCertify lets an approved organizer design a certificate, issue it to a roster, email it, and let the recipient verify it.
 
-Vercel runs the Next.js app. Neon Postgres stores accounts, events, issued certificates, and queues. Cloudflare R2 stores artwork. A separate worker process (`worker/`) claims mail jobs, renders PNG and PDF with Skia, and sends them through the issuer's own Gmail account. The root `Dockerfile` builds that process, and any host can run it. The root `Procfile` is only for a host that reads one. Mailtrap sends platform notices to the issuer, including the recipient-level text report on batch completion. Certificate files never go through Mailtrap.
+Vercel runs the Next.js app. Neon Postgres stores accounts, events, issued certificates, and queues. Cloudflare R2 stores artwork. A separate worker process (`python-worker/`) claims mail jobs, renders PNG and PDF with Pillow and a bounded PDF writer, and sends them through the issuer's own Gmail account. The root `Dockerfile` builds that process, and any host can run it. The root `Procfile` is only for a host that reads one. Mailtrap sends platform notices to the issuer, including the recipient-level text report on batch completion. Certificate files never go through Mailtrap.
 
 An issued design and its recipient fields are frozen. Later edits to a template, a font, or the issuer's profile do not rewrite an issued certificate. Regeneration uses the locked row.
 
@@ -93,11 +93,11 @@ Canvas Studio, browser export, the browser mail path, the public verify preview,
 - The Studio canvas (`src/components/canvas/canvas-renderer.ts`) adds selection chrome and a sample QR. It is not the issued file.
 - The verify page preview caps the long edge at 1,400 px and encodes WebP. It is not the emailed file.
 
-The browser uses the host canvas. The worker uses `@napi-rs/canvas` (Skia) on Linux. They share the paint function, so coordinates, QR payload, scale, and the requested font face match. Pixels, hinting, and PDF bytes do not. There is no pixel-diff test. Do not promise a pixel-identical file across the two engines.
+The browser uses the host canvas. The Python worker independently implements the frozen layout with Pillow and qrcode. Keep its geometry, QR payload and font selection aligned with the browser. Check representative designs since pixels and line metrics may differ. Regenerate the five allowlisted QR rasters with `node scripts/build-worker-emblems.mjs` when their Studio SVG definitions change.
 
-Text boxes store optional `fontWeight` (100–900, missing means 400), `italic`, and `underline`. Missing fields keep old certificates regular, roman, and not underlined. The weight menu lists only weights in the font catalog. Italic is enabled only when that weight has an italic cut. Underline is drawn by the shared text function, so every family can use it. Both the browser and the worker must load that exact face. Do not fake bold or italic by skewing the regular face. The worker registers each face under its own family name because registering several weights under one Skia family name picked the wrong face.
+Text boxes store optional `fontWeight` (100–900, missing means 400), `italic`, and `underline`. Missing fields keep old certificates regular, roman, and not underlined. The weight menu lists only weights in the font catalog. Italic is enabled only when that weight has an italic cut. Underline is drawn in both text implementations, so every family can use it. Both the browser and the worker must load that exact face. Do not fake bold or italic by skewing the regular face. Pillow loads individual font files for each face.
 
-At issuance, `src/lib/issued-fonts.ts` requests the full font with `User-Agent: WeCertify-Worker/1.0` and pins each used named face’s Google asset URL and SHA-256 in `issued_design.fontAssets`. Browsers and Skia verify the bytes before drawing. The worker releases the font registrations with the batch. Generic families are intentional host faces. Older issued designs use named face lookup without a digest. A missing named font blocks the file, not verification. Studio rasterizes custom QR logo uploads before freezing them; historic unsupported worker artwork fails rather than silently disappearing. After issuing, Studio reloads artwork, layout and recipient rows from the locked event for ZIP and browser mail.
+At issuance, `src/lib/issued-fonts.ts` requests the full font with `User-Agent: WeCertify-Worker/1.0` and pins each used named face’s Google asset URL and SHA-256 in `issued_design.fontAssets`. Browsers and Pillow verify the bytes before drawing. The worker releases the font bytes with the batch. Generic families are intentional host faces. Older issued designs use named face lookup without a digest. A missing named font blocks the file, not verification. Studio rasterizes custom QR logo uploads before freezing them; historic unsupported worker artwork fails rather than silently disappearing. After issuing, Studio reloads artwork, layout and recipient rows from the locked event for ZIP and browser mail.
 
 Browser PDF is jsPDF. The worker writes its own PDF and sets the page to template pixels × 4/3 so the page box matches Studio. The image inside is still a different encoding.
 
@@ -111,25 +111,15 @@ Template uploads are capped at 10 MB (`MAX_TEMPLATE_BYTES`). Background renderin
 
 Browser delivery is `POST /api/send-email-v2`. The browser renders the files and the server submits them to Gmail. Closing the tab stops the remaining queue. The issuer resumes from the issued event. Gmail acceptance and inbox delivery are different. If a response is lost after submission may have happened, the row becomes unconfirmed and is not auto-retried. The issuer checks Gmail Sent, then confirms or allows a resend. An uncertain resend keeps any earlier acceptance and does not put that recipient back on the bulk retry list.
 
-Background delivery is off until `ENABLE_BACKGROUND_MAIL_WORKER=true` and `WECERTIFY_WORKER_API_KEY` is a valid 64-hex key, with Google client credentials and `DATABASE_URL` set. The app creates `mail_batches` and `mail_batch_items`. One batch per event can be active. The worker claims the batch, renders from the locked design, and uploads through Gmail. Nodemailer only builds the MIME stream. The Gmail API sends it. The access token stays in worker memory and is never written to Postgres.
+Background delivery is off until `ENABLE_BACKGROUND_MAIL_WORKER=true` and `WECERTIFY_WORKER_API_KEY` is a valid 64-hex key, with Google client credentials and `DATABASE_URL` set. The app creates `mail_batches` and `mail_batch_items`. One batch per event can be active. The worker claims the batch, renders from the locked design, and uploads through Gmail. Python stages MIME in an anonymous temporary file. The Gmail API sends it. The access token stays in worker memory and is never written to Postgres.
 
 Google consent uses offline PKCE. `mail_batches.authorization_id` identifies the current attempt. The app reserves the callback, exchanges the short-lived code, checks the mailbox and scope, then locks and rechecks the batch before publishing the encrypted refresh grant and `queued` state together. A superseded or cancelled attempt cannot publish. Encryption binds handoff, user, batch and kind. Use matching optional `WECERTIFY_HANDOFF_KEY` on both processes; the worker API key remains the compatibility default. During rotation set `WECERTIFY_PREVIOUS_HANDOFF_KEY` to the prior encryption key on both sides for the seven-day grant lifetime. Access tokens are never persisted for background mail. The worker serializes refresh, records rotated grants, retries temporary provider outages and requests new consent for unusable grants. Empty or terminal work never requires another send.
 
-One live running or cancelling lease is admitted by the Postgres claim lock. A process-wide render reservation also covers private sizing calls; identical measurements coalesce and completed measurements are bounded and cached. A busy reservation gives a typed 503. Enqueue can proceed during that specific busy condition and the worker checks each attachment at send time. Other sizing errors still fail enqueue. Draws inside a batch are serialized. `WORKER_SEND_CONCURRENCY` controls overlapping Gmail uploads (1–5; start at 1). Measure Linux RSS on the intended host before raising it.
+The Postgres claim lock admits two live running or cancelling leases. Two threads share one Python process. Setup and image decoding are serialized. Each batch renders one recipient at a time and runs up to four concurrent Gmail uploads from separate anonymous files. The coordinator owns token refresh and stops claiming on shutdown, throttle or revoked access. It drains uploads before finalization. The worker locks platform_access for each reservation, enforces the lower of 55 and the configured sender rate per rolling minute, spaces reservations evenly and checks the per-second burst policy. Two batches for one sender share a window. Sizing coalesces identical calls and caches up to 128 measurements keyed by user and frozen event. Patch mode restores only the original rectangles for text and QR on a reusable image, falling back to a full background when those regions cover a page. Sizing runs exclusively and returns a typed busy 503 when reserved. Enqueue can proceed on that specific response. Check the 24 MiB attachment limit again before upload.
 
 Sustained send rate is about 55 certificates a minute. That is the app's Gmail cap (`DEFAULT_MAILS_PER_MINUTE`). A short batch can look faster because it never fills the minute. Per-account limits live on `platform_access` and are enforced in Postgres. Gmail quota pauses the batch. The issuer reauthorizes to resume. Unconfirmed sends stay out of automatic retry.
 
-`POST /api/events/{id}/mail-format` asks the worker which of `both`, `either`, `pdf-only`, `png-only`, or `none` fits in 24 MB. The background panel uses that result. The email sidebar's PDF and PNG switches do not. The worker listens for that call, and any later private routes, on `WORKER_PORT`. `0` leaves the listener off. The app reaches it at `WORKER_URL`, the origin only, and the route path lives in code (`/internal/mail-format` today). Without both, the route returns 503 and enqueue skips the check. If the URL is set and the worker is down, enqueue fails the measurement instead of skipping it. Do not set `WORKER_URL` until the worker is actually listening.
-
-Worker tuning, with code defaults:
-
-| Variable | Default | Meaning |
-|---|---|---|
-| `WORKER_POLL_INTERVAL_MS` | 2500 | Sleep between polls when the queue is empty. A batch that just finished is followed immediately by another poll. |
-| `WORKER_LEASE_SECONDS` | 90 | How long a claimed batch stays locked. After this, a dead worker's batch can be recovered. Allowed 30–600. |
-| `WORKER_HEARTBEAT_SECONDS` | 20 | How often a live worker renews the lease. Must be shorter than the lease. |
-| `WORKER_SEND_CONCURRENCY` | 1 | Overlapping Gmail uploads inside one batch. Allowed 1–5. |
-| `WORKER_MEMORY_SOFT_LIMIT_MB` | 420 | Log a warning when process RSS reaches this. It does not stop the batch. Allowed from 128 MB up. The default sits near the measured RSS of a max-size template. |
+`POST /api/events/{id}/mail-format` asks the worker which of `both`, `either`, `pdf-only`, `png-only`, or `none` fits in 24 MB. The background panel uses that result. The email sidebar's PDF and PNG switches do not. The worker listens on PORT, then WORKER_PORT, default 8081. Set WORKER_URL to the HTTPS origin only once the authenticated /internal/mail-format route is available. Polling is every 2.5 seconds, leases last 60 seconds, heartbeat runs every 20 seconds and maintenance every 30 seconds. WORKER_POLL_INTERVAL_MS, WORKER_LEASE_SECONDS, WORKER_HEARTBEAT_SECONDS and WORKER_ID override defaults. WORKER_SEND_CONCURRENCY selects 1–4 uploads per batch (default 4). WORKER_MEMORY_SOFT_LIMIT_MB defaults to 420. The logged and persisted peak represents the Linux process high-water RSS across batches. PORT or WORKER_PORT set to 0 disables the listener.
 
 Normal Gmail access-token expiry refreshes automatically. After an interrupted worker lease, queued work that needs new consent becomes `paused_auth`. Completed recipients are not sent again.
 
@@ -139,7 +129,7 @@ Access granted, issuance on or off, access removed, batch queued, batch started,
 
 Access granted and issuance enabled include the sign-in URL. Queued and started notices include the estimated start, the estimated completion, and a link to `/track/{batchId}`. That page opens a WebSocket on the worker at `/track/{batchId}` and shows the same counts as the certificate console. `connect-src` includes `WORKER_URL` and its `ws:` or `wss:` form, because the browser would otherwise refuse the socket. The worker pushes a snapshot once a second until the batch is completed, failed, or cancelled. The completion notice includes that summary and attaches `batch-report.txt` with one line per recipient. The report marker in the queued body is `---REPORT---` and is not shown as mail text.
 
-`drizzle/0016_delivery_integrity.sql` installs transaction triggers for account and batch notices. Explicit access edits set a transaction-local notice origin. Batch transitions produce notices, including completion during lease recovery, and erase terminal grants in the same transaction. The worker consumes due rows with `FOR UPDATE SKIP LOCKED`; delivery is at least once across a provider acknowledgement and a crash. Sent notice bodies, including the roster report, are cleared on acceptance. Failures retry at 15s, 1m, 5m, 15m, 1h, then every 6h with jitter. Restored pending notices are `held`.
+`drizzle/0016_delivery_integrity.sql` installs transaction triggers for account and batch notices. Explicit access edits set a transaction-local notice origin. Batch transitions produce notices, including completion during lease recovery, and erase terminal grants in the same transaction. The worker consumes due rows with `FOR UPDATE SKIP LOCKED`; delivery is at least once across a provider acknowledgement and a crash. Sent notice bodies, including the roster report, are cleared on acceptance. Failures retry at 15s, 1m, 5m, 15m, 1h, then every 6h. Restored pending notices are `held`.
 
 Tracking pages require the issuing account for a five-minute socket ticket. Browsers renew tickets on reconnect. One query cycle serves all active viewers of each batch; the terminal frame stays on screen after the connection closes. Set `WORKER_PUBLIC_URL` if its public WSS origin differs from `WORKER_URL`. Non-loopback origins require HTTPS. Worker `GET /health` is process liveness; bearer-authenticated `GET /internal/health` reports DB/queue and notice readiness without recipient data.
 
@@ -155,7 +145,7 @@ Important tables: `users`, `session`, `account`, `verification`, `platform_acces
 
 Offboard through the allowlist. Deleting an organizer’s database user cascades to issued records and is not an offboarding procedure. Before restoring dispatch, reconcile access removals and mail accepted after the snapshot time. An expired issued record remains `status: 'valid', expired: true` in the API; static files do not have a public verification record.
 
-The app connects as the database owner through the pooled `DATABASE_URL`. The worker is meant to use `WORKER_DATABASE_URL` for a `certify_worker` role on that same database, created from `worker/sql/create-worker-role.sql`. That role can read locked designs and update delivery state. It cannot read `google_credentials` or account secrets. Until that role exists, a local worker may use the same pooled URL. Do not invent a second database.
+The app connects as the database owner through the pooled `DATABASE_URL`. The worker is meant to use `WORKER_DATABASE_URL` for a `certify_worker` role on that same database, created from `worker/sql/create-worker-role.sql`. That role can read locked designs and update delivery state. It cannot read `google_credentials` or account secrets. Use a separate LOGIN inheriting this role with a TLS connection. Keep owner credentials off the dyno. Do not invent a second database.
 
 `google_credentials` is the legacy browser-send token store. Browser sending requires a Google client ID, its secret and a stable server-only `GMAIL_TOKEN_ENCRYPTION_KEY` (64 hex). `GET /api/auth/google/tokens` reports `configured` separately from `account`. Studio and Dashboard offer consent only after a successful configured check with no grant. Studio displays authorization errors beside the sender. Background mail does not use that table.
 
@@ -177,16 +167,22 @@ CORS on the bucket must allow the app origins to send `Content-Type` and `If-Non
 
 App (`.env`, Vercel): Google client id and secret, `JWT_SECRET` (at least 32 characters in production), optional `BETTER_AUTH_SECRET`, `ADMIN_EMAIL`, optional `AUTH_PASSWORD`, pooled `DATABASE_URL`, `NEXT_PUBLIC_APP_URL`, R2, `WECERTIFY_WORKER_API_KEY` when background mail or a worker route is on, `ENABLE_BACKGROUND_MAIL_WORKER`, `WORKER_URL` (origin only), optional `GMAIL_TOKEN_ENCRYPTION_KEY`. `AUTH_USERNAME` is unused. Do not add it back.
 
-Worker (the process environment, `worker/.env` locally): `WORKER_DATABASE_URL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `WECERTIFY_WORKER_API_KEY`, Mailtrap, `NEXT_PUBLIC_APP_URL`, `R2_PUBLIC_BASE_URL`, optional R2 read keys, `WORKER_PORT` (0 leaves the listener off), and the tuning variables above. The worker id is the host name, the pid, and a random suffix, unless `WORKER_ID` is set. `npm run dev` and `npm start` in `worker/` load `worker/.env`. The Docker image reads only the process environment. Worker TypeScript paths point shared imports at `worker/node_modules`, so the image compiles without installing the Next.js app. When a shared module needs another package the worker already depends on, add that path.
+Worker configuration is injected via the environment. See worker/.env.example and worker/README.md. The production Docker target runs a single Python web process on Heroku Basic. WORKER_MODE=paused and ENABLE_LIVE_MAIL=false disable all dispatch and maintenance. Only enable both live mode and the true flag with explicit approval. Configure WORKER_DATABASE_URL, matching WECERTIFY_WORKER_API_KEY and handoff keys, Google client credentials, R2_PUBLIC_BASE_URL, optional private R2 read credentials and Mailtrap. Mailtrap sandbox alone never blocks Gmail.
 
-`worker/src/local-env.ts` fills only keys that are not already set, and it prefers `worker/.env` when the process is started from the repo root.
+Heroku app `wecertify-mail-worker` is a paused deployment on one Basic web dyno connected to the separate `wecertify-python-worker-test` Neon project. The pooled login `wecertify_heroku` inherits `certify_worker`. The test API key is independent of the app and mail provider credentials are absent. The public and authenticated health checks are available. Never enable live dispatch against the test database. For a future cutover, verify the app and worker are using the same intended database, keys and assets before enabling dispatch.
+
+The retired Node worker source, manifests, build output and tooling are gone. Only the Python worker runs background jobs. Keep worker/ for the shared SQL grants, environment template, private local environment and runbook. The Next.js app remains a Node application.
+
+## Python worker tests
+
+Run ./python-worker/run-lab.sh for disposable Compose tests under 512 MiB with zero swap and one CPU. The harness resets disposable data and mocks OAuth, storage, notices and mail. The separate Docker probe target uses Unix-socket PostgreSQL and loopback delivery on the same dyno. Use only on an isolated instance without production secrets. Never connect either fixture to shared data. See python-worker/README.md for experiments and limitations.
 
 ## Worker recovery
 
 - `paused_auth`: the saved Gmail grant is unusable, lease recovery interrupted queued work, or the issuer selected the wrong Google account. Reauthorize from the event.
 - `unknown` on an item: the worker lost the Gmail response or crashed after submission started. Do not auto-retry. The issuer checks Gmail Sent, then marks it found or allows one send.
-- Lease expiry (`WORKER_LEASE_SECONDS`, default 90) returns an interrupted render to the queue and leaves an interrupted Gmail attempt unconfirmed.
-- Memory warnings at `WORKER_MEMORY_SOFT_LIMIT_MB` are a signal to lower concurrency or send PDF only. They are not an automatic stop.
+- Lease expiry (60 seconds) returns an interrupted render to the queue and leaves an interrupted Gmail attempt unconfirmed.
+- Monitor Heroku total memory, swap, R14 and R15 alongside Python peak RSS.
 
 ## Verification commands
 
@@ -194,8 +190,8 @@ Worker (the process environment, `worker/.env` locally): `WORKER_DATABASE_URL`, 
 npm run lint
 npm test
 npm run build
-npm --prefix worker run lint
-npm --prefix worker test
+docker build --target production -t wecertify-worker .
+./python-worker/run-lab.sh --run heavy,heavy --count 5
 npm run test:e2e:local
 npm run test:restore
 npm run test:e2e:browser

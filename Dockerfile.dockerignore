@@ -1,0 +1,17 @@
+*
+!python-worker/
+python-worker/*
+!python-worker/*.py
+!python-worker/requirements.txt
+!worker/
+worker/*
+!worker/sql/
+!worker/sql/create-worker-role.sql
+!drizzle/
+drizzle/*
+!drizzle/*.sql
+!drizzle/meta/
+drizzle/meta/*
+!drizzle/meta/_journal.json
+!python-worker/emblems/
+!python-worker/emblems/*.png
